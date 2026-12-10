@@ -1,0 +1,64 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { CalendarIcon, ChartIcon, GamepadIcon, SunIcon } from "@/components/icons";
+import { cn } from "@/lib/utils";
+
+const ITEMS = [
+  { href: "/today", label: "วันนี้", Icon: SunIcon },
+  { href: "/calendar", label: "ปฏิทิน", Icon: CalendarIcon },
+  { href: "/games", label: "เกม", Icon: GamepadIcon },
+  { href: "/dashboard", label: "สถิติ", Icon: ChartIcon },
+];
+
+function isActive(pathname: string, href: string) {
+  return pathname === href || pathname.startsWith(href + "/");
+}
+
+export function SideNav() {
+  const pathname = usePathname();
+  return (
+    <nav className="space-y-1">
+      {ITEMS.map(({ href, label, Icon }) => (
+        <Link
+          key={href}
+          href={href}
+          className={cn(
+            "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
+            isActive(pathname, href)
+              ? "bg-accent font-medium text-accent-foreground"
+              : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+          )}
+        >
+          <Icon className="size-4" />
+          {label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+export function BottomNav() {
+  const pathname = usePathname();
+  return (
+    <nav className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+      <ul className="grid grid-cols-4">
+        {ITEMS.map(({ href, label, Icon }) => (
+          <li key={href}>
+            <Link
+              href={href}
+              className={cn(
+                "flex flex-col items-center gap-1 py-2.5 text-[11px]",
+                isActive(pathname, href) ? "font-medium text-foreground" : "text-muted-foreground"
+              )}
+            >
+              <Icon className="size-5" />
+              {label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}

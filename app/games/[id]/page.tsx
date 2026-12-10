@@ -3,23 +3,34 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import {
-  addTask,
   addEvent,
   addPatchCycle,
   deleteEvent,
   deleteEstimatedEvents,
-} from "@/app/games/actions";
-import { TaskItem } from "@/components/task-item";
+} from "@/app/actions";
+import { QuickAddTask } from "@/components/quick-add-task";
+import { TaskRow, type TaskData } from "@/components/task-row";
+import { GameStatusSelect, DeleteGameButton } from "@/components/game-controls";
+import { GameIconEditor } from "@/components/game-icon-editor";
+import { CheckIcon, SparklesIcon, TrashIcon, ClockIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { todayInBangkok, bangkokMidnight, bangkokDate, addDays, formatDueDate } from "@/lib/dates";
+import { colorFor, TASK_COLUMNS } from "@/lib/games";
+import {
+  todayInBangkok,
+  addDays,
+  bangkokMidnight,
+  bangkokDate,
+  formatShort,
+  compareTasks,
+} from "@/lib/dates";
 
 type EventRow = { id: string; title: string; starts_at: string; ends_at: string };
 
 function eventRange(e: EventRow) {
   const start = bangkokDate(e.starts_at);
   const end = addDays(bangkokDate(e.ends_at), -1); // ends_at เก็บแบบ exclusive
-  return start === end ? formatDueDate(start) : `${formatDueDate(start)} – ${formatDueDate(end)}`;
+  return start === end ? formatShort(start) : `${formatShort(start)} – ${formatShort(end)}`;
 }
 
 async function GameContent({ params }: { params: Promise<{ id: string }> }) {
@@ -27,7 +38,7 @@ async function GameContent({ params }: { params: Promise<{ id: string }> }) {
 
   const { data: game, error: gameError } = await supabase
     .from("games")
-    .select("id, name, status")
+    .select("id, name, color, status, icon_url")
     .eq("id", id)
     .maybeSingle();
   if (gameError || !game) notFound();
@@ -37,94 +48,121 @@ async function GameContent({ params }: { params: Promise<{ id: string }> }) {
   const [tasksRes, eventsRes] = await Promise.all([
     supabase
       .from("tasks")
-      .select("id, title, due_on, done_at")
+      .select(TASK_COLUMNS)
       .eq("game_id", id)
       .eq("archived", false)
-      .order("done_at", { ascending: true, nullsFirst: true })
-      .order("due_on", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: true }),
     supabase
       .from("game_events")
       .select("id, title, starts_at, ends_at")
       .eq("game_id", id)
-      .gte("ends_at", bangkokMidnight(today)) // เฉพาะที่ยังไม่จบ
+      .gte("ends_at", bangkokMidnight(today))
       .order("starts_at", { ascending: true }),
   ]);
   if (tasksRes.error) throw new Error(tasksRes.error.message);
   if (eventsRes.error) throw new Error(eventsRes.error.message);
 
-  const tasks = tasksRes.data;
+  const all = (tasksRes.data ?? []) as unknown as TaskData[];
+  const open = all.filter((t) => !t.done_at).sort(compareTasks);
+  const done = all
+    .filter((t) => t.done_at)
+    .sort((a, b) => (b.done_at ?? "").localeCompare(a.done_at ?? ""));
   const events = (eventsRes.data ?? []) as EventRow[];
+  const color = colorFor(game.id, game.color);
 
   return (
-    <>
-      <div>
-        <Link href="/games" className="text-sm text-muted-foreground hover:underline">
-          ← เกมทั้งหมด
+    <div className="space-y-8">
+      <header className="space-y-3">
+        <Link href="/games" className="text-sm text-muted-foreground hover:text-foreground md:hidden">
+          ← เกม
         </Link>
-        <h1 className="mt-1 text-2xl font-bold">{game.name}</h1>
-        <p className="text-sm text-muted-foreground">{game.status}</p>
-      </div>
+        <div className="flex items-center gap-4">
+          <GameIconEditor gameId={game.id} name={game.name} color={color} src={game.icon_url} />
+          <div className="space-y-1.5">
+            <h1 className="text-2xl font-semibold tracking-tight">{game.name}</h1>
+            <GameStatusSelect id={game.id} status={game.status} />
+          </div>
+        </div>
+      </header>
 
-      {/* ---------- Tasks ---------- */}
-      <section className="space-y-3">
-        <h2 className="font-semibold">Task</h2>
-        <form action={addTask} className="flex flex-wrap gap-2">
-          <input type="hidden" name="game_id" value={game.id} />
-          <Input name="title" placeholder="เช่น เคลียร์ Spiral Abyss" required className="min-w-48 flex-1" />
-          <Input name="due_on" type="date" className="w-auto" />
-          <Button type="submit">เพิ่ม</Button>
-        </form>
+      <QuickAddTask
+        games={[{ id: game.id, name: game.name }]}
+        today={today}
+        tomorrow={addDays(today, 1)}
+      />
 
-        {tasks?.length ? (
-          <ul className="space-y-2">
-            {tasks.map((t) => (
-              <TaskItem key={t.id} task={t} today={today} />
+      <section className="space-y-1">
+        <h2 className="flex items-center gap-1.5 px-2 text-sm font-medium text-muted-foreground">
+          <ClockIcon className="size-4" />
+          Task <span className="text-xs font-normal">{open.length}</span>
+        </h2>
+        {open.length ? (
+          <ul>
+            {open.map((t) => (
+              <TaskRow key={t.id} task={t} today={today} />
             ))}
           </ul>
         ) : (
-          <p className="text-muted-foreground">ยังไม่มี task ของเกมนี้</p>
+          <p className="px-2 py-3 text-sm text-muted-foreground">ไม่มี task ค้าง</p>
+        )}
+
+        {done.length > 0 && (
+          <details className="pt-2">
+            <summary className="flex cursor-pointer items-center gap-1.5 px-2 py-1 text-sm text-muted-foreground">
+              <CheckIcon className="size-4" />
+              เสร็จแล้ว ({done.length})
+            </summary>
+            <ul className="mt-1">
+              {done.map((t) => (
+                <TaskRow key={t.id} task={t} today={today} />
+              ))}
+            </ul>
+          </details>
         )}
       </section>
 
-      {/* ---------- อัปเดต / อีเวนต์ ---------- */}
       <section className="space-y-3">
-        <h2 className="font-semibold">อัปเดตและอีเวนต์ที่กำลังจะมา</h2>
+        <h2 className="flex items-center gap-1.5 px-2 text-sm font-medium text-muted-foreground">
+          <SparklesIcon className="size-4" />
+          อัปเดตและอีเวนต์ <span className="text-xs font-normal">{events.length}</span>
+        </h2>
 
         {events.length ? (
-          <ul className="space-y-2">
+          <ul className="space-y-1">
             {events.map((e) => (
-              <li key={e.id} className="flex items-center justify-between rounded-lg border p-3">
+              <li key={e.id} className="flex items-center justify-between rounded-lg px-2 py-2 hover:bg-accent/50">
                 <div>
-                  <p className="font-medium">{e.title}</p>
-                  <p className="text-sm text-muted-foreground">{eventRange(e)}</p>
+                  <p className="text-sm">{e.title}</p>
+                  <p className="text-xs text-muted-foreground">{eventRange(e)}</p>
                 </div>
                 <form action={deleteEvent}>
                   <input type="hidden" name="event_id" value={e.id} />
-                  <Button type="submit" variant="outline" size="sm">ลบ</Button>
+                  <button type="submit" aria-label="ลบอีเวนต์" className="rounded p-1 text-muted-foreground hover:text-destructive">
+                    <TrashIcon className="size-4" />
+                  </button>
                 </form>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="text-muted-foreground">ยังไม่มีอัปเดตหรืออีเวนต์</p>
+          <p className="px-2 text-sm text-muted-foreground">ยังไม่มีอัปเดตหรืออีเวนต์</p>
         )}
 
-        <details className="rounded-lg border p-3">
-          <summary className="cursor-pointer font-medium">สร้างรอบอัปเดตอัตโนมัติ</summary>
+        <details className="rounded-2xl border p-3">
+          <summary className="cursor-pointer text-sm font-medium">สร้างรอบอัปเดตอัตโนมัติ</summary>
           <form action={addPatchCycle} className="mt-3 grid gap-2">
             <input type="hidden" name="game_id" value={game.id} />
             <Input name="title" placeholder="ชื่อ เช่น HSR 4.7" />
-            <label className="text-sm text-muted-foreground">
-              วันที่อัปเดตครั้งแรก (ที่ประกาศแล้ว)
+            <label className="text-xs text-muted-foreground">
+              วันอัปเดตครั้งแรก (ที่ประกาศแล้ว)
               <Input name="first" type="date" required className="mt-1" />
             </label>
             <div className="flex gap-2">
-              <label className="flex-1 text-sm text-muted-foreground">
+              <label className="flex-1 text-xs text-muted-foreground">
                 ทุกกี่วัน
                 <Input name="interval" type="number" defaultValue={42} min={1} className="mt-1" />
               </label>
-              <label className="flex-1 text-sm text-muted-foreground">
+              <label className="flex-1 text-xs text-muted-foreground">
                 สร้างกี่รอบ
                 <Input name="count" type="number" defaultValue={6} min={1} max={24} className="mt-1" />
               </label>
@@ -137,17 +175,17 @@ async function GameContent({ params }: { params: Promise<{ id: string }> }) {
           </form>
         </details>
 
-        <details className="rounded-lg border p-3">
-          <summary className="cursor-pointer font-medium">เพิ่มอีเวนต์ / อัปเดตเอง</summary>
+        <details className="rounded-2xl border p-3">
+          <summary className="cursor-pointer text-sm font-medium">เพิ่มอีเวนต์เอง</summary>
           <form action={addEvent} className="mt-3 grid gap-2">
             <input type="hidden" name="game_id" value={game.id} />
             <Input name="title" placeholder="เช่น แบนเนอร์ตัวใหม่" required />
             <div className="flex gap-2">
-              <label className="flex-1 text-sm text-muted-foreground">
+              <label className="flex-1 text-xs text-muted-foreground">
                 เริ่ม
                 <Input name="start" type="date" required className="mt-1" />
               </label>
-              <label className="flex-1 text-sm text-muted-foreground">
+              <label className="flex-1 text-xs text-muted-foreground">
                 จบ (เว้นว่างถ้าวันเดียว)
                 <Input name="end" type="date" className="mt-1" />
               </label>
@@ -156,16 +194,20 @@ async function GameContent({ params }: { params: Promise<{ id: string }> }) {
           </form>
         </details>
       </section>
-    </>
+
+      <div className="border-t pt-6">
+        <DeleteGameButton id={game.id} name={game.name} />
+      </div>
+    </div>
   );
 }
 
 export default function GamePage({ params }: { params: Promise<{ id: string }> }) {
   return (
-    <main className="mx-auto max-w-xl space-y-6 p-6">
-      <Suspense fallback={<p>กำลังโหลด...</p>}>
+    <div className="mx-auto max-w-2xl">
+      <Suspense fallback={<p className="text-muted-foreground">กำลังโหลด...</p>}>
         <GameContent params={params} />
       </Suspense>
-    </main>
+    </div>
   );
 }

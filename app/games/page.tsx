@@ -1,66 +1,118 @@
 import { Suspense } from "react";
-import { revalidatePath } from "next/cache";
-import { supabase } from "@/lib/supabase";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import Link from "next/link";
+import { supabase } from "@/lib/supabase";
+import { todayInBangkok, bangkokMidnight, bangkokDate, relativeLabel } from "@/lib/dates";
+import { colorFor, STATUSES } from "@/lib/games";
+import { AddGameButton } from "@/components/add-game-button";
+import { GameIcon } from "@/components/game-icon";
+import { GamepadIcon, SparklesIcon } from "@/components/icons";
 
-async function addGame(formData: FormData) {
-  "use server";
-  const name = String(formData.get("name") ?? "").trim();
-  if (!name) return;
-  const { error } = await supabase.from("games").insert({ name });
-  if (error) throw new Error(error.message);
-  revalidatePath("/games");
-}
-
-async function deleteGame(formData: FormData) {
-  "use server";
-  const id = String(formData.get("id"));
-  const { error } = await supabase.from("games").delete().eq("id", id);
-  if (error) throw new Error(error.message);
-  revalidatePath("/games");
-}
+type Game = { id: string; name: string; color: string | null; status: string; icon_url: string | null };
+type Ev = { game_id: string; title: string; starts_at: string };
 
 async function GameList() {
-  const { data: games, error } = await supabase
-    .from("games")
-    .select("id, name, status")
-    .order("created_at", { ascending: false });
-  if (error) throw new Error(error.message);
-
-  if (!games?.length) {
-    return <p className="text-muted-foreground">ยังไม่มีเกม ลองเพิ่มด้านบนได้เลย</p>;
+  const today = await todayInBangkok();
+  const [gamesRes, tasksRes, eventsRes] = await Promise.all([
+    supabase.from("games").select("id, name, color, status, icon_url").order("created_at"),
+    supabase.from("tasks").select("game_id").is("done_at", null).eq("archived", false),
+    supabase
+      .from("game_events")
+      .select("game_id, title, starts_at")
+      .gte("ends_at", bangkokMidnight(today))
+      .order("starts_at"),
+  ]);
+  for (const r of [gamesRes, tasksRes, eventsRes]) {
+    if (r.error) throw new Error(r.error.message);
   }
+
+  const games = (gamesRes.data ?? []) as Game[];
+  if (!games.length) {
+    return (
+      <div className="space-y-4 rounded-2xl border border-dashed p-8 text-center">
+        <p className="text-muted-foreground">ยังไม่มีเกม เริ่มจากเพิ่มเกมแรกของคุณ</p>
+        <AddGameButton variant="default" />
+      </div>
+    );
+  }
+
+  const openCount = new Map<string, number>();
+  for (const t of tasksRes.data ?? []) {
+    openCount.set(t.game_id, (openCount.get(t.game_id) ?? 0) + 1);
+  }
+  const nextEvent = new Map<string, Ev>();
+  for (const e of (eventsRes.data ?? []) as Ev[]) {
+    if (!nextEvent.has(e.game_id)) nextEvent.set(e.game_id, e);
+  }
+
   return (
-    <ul className="space-y-2">
-      {games.map((g) => (
-        <li key={g.id} className="flex items-center justify-between rounded-lg border p-3">
-          <div>
-            <Link href={`/games/${g.id}`} className="font-medium hover:underline">{g.name}</Link>
-            <p className="text-sm text-muted-foreground">{g.status}</p>
-          </div>
-          <form action={deleteGame}>
-            <input type="hidden" name="id" value={g.id} />
-            <Button type="submit" variant="outline" size="sm">ลบ</Button>
-          </form>
-        </li>
-      ))}
-    </ul>
+    <div className="space-y-8">
+      {STATUSES.map((s) => {
+        const list = games.filter((g) => g.status === s.value);
+        if (!list.length) return null;
+        return (
+          <section key={s.value} className="space-y-2">
+            <h2 className="text-sm font-medium text-muted-foreground">
+              {s.label} <span className="ml-1 text-xs font-normal">{list.length}</span>
+            </h2>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {list.map((g) => {
+                const open = openCount.get(g.id) ?? 0;
+                const ev = nextEvent.get(g.id);
+                const evStart = ev ? bangkokDate(ev.starts_at) : null;
+                const evLabel = evStart
+                  ? evStart <= today
+                    ? "ตอนนี้"
+                    : relativeLabel(evStart, today)
+                  : null;
+                return (
+                  <Link
+                    key={g.id}
+                    href={`/games/${g.id}`}
+                    className="flex items-center gap-3 rounded-2xl border p-3 transition-colors hover:bg-accent/50"
+                  >
+                    <GameIcon
+                      name={g.name}
+                      color={colorFor(g.id, g.color)}
+                      src={g.icon_url}
+                      size={44}
+                      className="rounded-xl"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium">{g.name}</p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {open ? `ค้าง ${open} task` : "ไม่มี task ค้าง"}
+                      </p>
+                      {ev && (
+                        <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground">
+                          <SparklesIcon className="size-3 shrink-0" />
+                          {ev.title} · {evLabel}
+                        </p>
+                      )}
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+    </div>
   );
 }
 
 export default function GamesPage() {
   return (
-    <main className="mx-auto max-w-xl space-y-6 p-6">
-      <h1 className="text-2xl font-bold">เกมของฉัน</h1>
-      <form action={addGame} className="flex gap-2">
-        <Input name="name" placeholder="ชื่อเกม เช่น Genshin Impact" required />
-        <Button type="submit">เพิ่ม</Button>
-      </form>
-      <Suspense fallback={<p>กำลังโหลด...</p>}>
+    <div className="mx-auto max-w-2xl space-y-6">
+      <div className="flex items-center justify-between">
+        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          <GamepadIcon className="size-5 text-muted-foreground" />
+          เกม
+        </h1>
+        <AddGameButton />
+      </div>
+      <Suspense fallback={<p className="text-muted-foreground">กำลังโหลด...</p>}>
         <GameList />
       </Suspense>
-    </main>
+    </div>
   );
 }
