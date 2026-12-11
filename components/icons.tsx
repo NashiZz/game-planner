@@ -121,3 +121,11 @@ export const ChartIcon = ({ className }: P) => (
     <path d="M8 17v-6M13 17V7M18 17v-3" />
   </Svg>
 );
+
+export const MoreIcon = ({ className }: P) => (
+  <Svg className={className}>
+    <circle cx="5" cy="12" r="1" />
+    <circle cx="12" cy="12" r="1" />
+    <circle cx="19" cy="12" r="1" />
+  </Svg>
+);

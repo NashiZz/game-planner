@@ -9,7 +9,8 @@ import {
   setGameIconFromUrl,
 } from "@/app/actions";
 import { GameIcon } from "@/components/game-icon";
-import { ImageIcon, SearchIcon } from "@/components/icons";
+import { ImageIcon, SearchIcon, TrashIcon } from "@/components/icons";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
 type Found = { id: number; name: string; seller: string; artwork: string };
@@ -187,9 +188,24 @@ export function GameIconEditor({
   src: string | null;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDetailsElement>(null);
   const [pending, start] = useTransition();
   const [error, setError] = useState("");
   const [picking, setPicking] = useState(false);
+
+  // คลิกนอกเมนูแล้วปิด
+  useEffect(() => {
+    function onDown(e: MouseEvent) {
+      const el = menuRef.current;
+      if (el?.open && !el.contains(e.target as Node)) el.open = false;
+    }
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, []);
+
+  function closeMenu() {
+    if (menuRef.current) menuRef.current.open = false;
+  }
 
   function onPick(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -208,40 +224,72 @@ export function GameIconEditor({
     });
   }
 
-  const linkBtn =
-    "flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50";
+  const item =
+    "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-accent disabled:opacity-50";
 
   return (
-    <div className="flex flex-col items-start gap-1.5">
-      <button
-        type="button"
-        onClick={() => inputRef.current?.click()}
-        disabled={pending}
-        aria-label="อัปโหลดไอคอนเกม"
-        className="relative rounded-xl disabled:opacity-50"
-      >
-        <GameIcon name={name} color={color} src={src} size={56} className="rounded-xl" />
-        <span className="absolute -bottom-1 -right-1 rounded-full border bg-background p-1 text-muted-foreground">
-          <ImageIcon className="size-3" />
-        </span>
-      </button>
-      <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={onPick} />
-
-      <button type="button" onClick={() => setPicking(true)} className={linkBtn}>
-        <SearchIcon className="size-3" />
-        ค้นหาจาก App Store
-      </button>
-      {src && (
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => start(async () => { await removeGameIcon(gameId); })}
-          className={linkBtn}
+    <div className="relative">
+      <details ref={menuRef}>
+        <summary
+          aria-label="จัดการไอคอนเกม"
+          className="relative block cursor-pointer list-none [&::-webkit-details-marker]:hidden"
         >
-          ลบรูป
-        </button>
-      )}
-      {error && <p className="text-xs text-destructive">{error}</p>}
+          <GameIcon
+            name={name}
+            color={color}
+            src={src}
+            size={64}
+            className={cn("rounded-2xl transition-opacity", pending && "opacity-50")}
+          />
+          <span className="absolute -bottom-1 -right-1 rounded-full border bg-background p-1 text-muted-foreground">
+            <ImageIcon className="size-3" />
+          </span>
+        </summary>
+
+        <div className="absolute left-0 top-full z-20 mt-2 w-52 rounded-xl border bg-background p-1 shadow-lg">
+          <button
+            type="button"
+            className={item}
+            onClick={() => {
+              closeMenu();
+              inputRef.current?.click();
+            }}
+          >
+            <ImageIcon className="size-4" />
+            อัปโหลดรูป
+          </button>
+          <button
+            type="button"
+            className={item}
+            onClick={() => {
+              closeMenu();
+              setPicking(true);
+            }}
+          >
+            <SearchIcon className="size-4" />
+            ค้นหาจาก App Store
+          </button>
+          {src && (
+            <button
+              type="button"
+              disabled={pending}
+              className={cn(item, "text-destructive")}
+              onClick={() => {
+                closeMenu();
+                start(async () => {
+                  await removeGameIcon(gameId);
+                });
+              }}
+            >
+              <TrashIcon className="size-4" />
+              ลบรูป
+            </button>
+          )}
+        </div>
+      </details>
+
+      <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={onPick} />
+      {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
 
       {picking && (
         <AppIconPicker gameId={gameId} gameName={name} onClose={() => setPicking(false)} />
