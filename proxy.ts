@@ -11,6 +11,6 @@ export async function proxy(request: NextRequest) {
 // ข้ามไฟล์สาธารณะ: manifest ต้องโหลดได้โดยไม่มีคุกกี้ ไม่งั้นติดตั้งแอปไม่ได้
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|icons/|.*\\.(?:png|jpg|jpeg|svg|ico|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|icons/|api/cron/|.*\\.(?:png|jpg|jpeg|svg|ico|webp)$).*)",
   ],
 };

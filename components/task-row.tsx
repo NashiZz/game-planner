@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useOptimistic, useRef, useState, useTransition } from "react";
-import { deleteTask, toggleTask, updateTask } from "@/app/actions";
+import { deleteTask, snoozeTask, toggleTask, updateTask } from "@/app/actions";
 import {
   AlignLeftIcon,
+  ArrowRightIcon,
   CheckIcon,
   ClockIcon,
   PencilIcon,
+  SparklesIcon,
   StarIcon,
   TrashIcon,
 } from "@/components/icons";
@@ -22,6 +24,9 @@ export type TaskData = Schedule & {
   notes: string | null;
   priority: number;
   done_at: string | null;
+  kind?: string;
+  event_id?: string | null;
+  game_events?: { title: string; ends_at?: string } | { title: string; ends_at?: string }[] | null;
 };
 
 export type GameChip = { id: string; name: string; color: string; icon_url: string | null };
@@ -108,6 +113,13 @@ export function TaskRow({
   const span = spanOf(task);
   const overdue = !done && !!span && span.end < today;
   const when = scheduleLabel(task, today);
+  const eventTitle = (Array.isArray(task.game_events) ? task.game_events[0] : task.game_events)?.title;
+
+  function snooze() {
+    startTransition(async () => {
+      await snoozeTask(task.id);
+    });
+  }
 
   function toggle() {
     const next = !done;
@@ -149,7 +161,7 @@ export function TaskRow({
           {task.title}
         </p>
 
-        {(game || when || task.notes) && (
+        {(game || when || task.notes || eventTitle) && (
           <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
             {game && (
               <Link href={`/games/${game.id}`} className="flex items-center gap-1.5 hover:text-foreground">
@@ -169,11 +181,28 @@ export function TaskRow({
                 โน้ต
               </span>
             )}
+            {eventTitle && (
+              <span className="flex items-center gap-1">
+                <SparklesIcon className="size-3" />
+                {eventTitle}
+              </span>
+            )}
           </p>
         )}
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+        {!done && task.due_on && (
+          <button
+            type="button"
+            aria-label="เลื่อนไป 1 วัน"
+            title="เลื่อนไป 1 วัน"
+            onClick={snooze}
+            className="rounded p-1 text-muted-foreground hover:text-foreground"
+          >
+            <ArrowRightIcon className="size-4" />
+          </button>
+        )}
         <button
           type="button"
           aria-label="แก้ไข task"

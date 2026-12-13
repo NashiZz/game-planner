@@ -2,7 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarIcon, ChartIcon, GamepadIcon, SunIcon } from "@/components/icons";
+import {
+  BellIcon,
+  CalendarIcon,
+  ChartIcon,
+  GamepadIcon,
+  SunIcon,
+} from "@/components/icons";
 import { cn } from "@/lib/utils";
 
 const ITEMS = [
@@ -10,6 +16,7 @@ const ITEMS = [
   { href: "/calendar", label: "ปฏิทิน", Icon: CalendarIcon },
   { href: "/games", label: "เกม", Icon: GamepadIcon },
   { href: "/dashboard", label: "สถิติ", Icon: ChartIcon },
+  { href: "/notifications", label: "แจ้งเตือน", Icon: BellIcon },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -43,7 +50,7 @@ export function BottomNav() {
   const pathname = usePathname();
   return (
     <nav className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
-      <ul className="grid grid-cols-4">
+      <ul className="grid grid-cols-5">
         {ITEMS.map(({ href, label, Icon }) => (
           <li key={href}>
             <Link

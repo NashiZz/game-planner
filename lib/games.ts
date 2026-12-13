@@ -20,4 +20,8 @@ export const STATUSES = [
 ] as const;
 
 export const TASK_COLUMNS =
-  "id, title, notes, priority, starts_on, start_time, due_on, due_time, done_at";
+  "id, title, notes, priority, kind, starts_on, start_time, due_on, due_time, done_at, event_id, game_events(title, ends_at)";
+
+export const RESET_COLUMNS = "timezone, daily_reset_time, weekly_reset_dow, weekly_reset_time";
+
+export const WEEKDAY_NAMES = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];

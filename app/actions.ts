@@ -3,9 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import { addDays, bangkokMidnight, todayInBangkok } from "@/lib/dates";
-import { PALETTE, STATUSES } from "@/lib/games";
+import { addDays, bangkokDate, bangkokMidnight, todayInBangkok } from "@/lib/dates";
+import { PALETTE, RESET_COLUMNS, STATUSES } from "@/lib/games";
+import { periodKey, type ResetConfig } from "@/lib/reset";
 import { assertAuth } from "@/lib/auth";
+import { isMissed, type EventRef } from "@/lib/events";
+import { deliver } from "@/lib/notify";
 
 function refresh() {
   revalidatePath("/", "layout");
@@ -104,9 +107,22 @@ export async function addTask(formData: FormData) {
   const game_id = text(formData, "game_id");
   const title = text(formData, "title");
   if (!game_id || !title) return;
-  const { error } = await supabase
-    .from("tasks")
-    .insert({ game_id, title, kind: "one_time", ...scheduleFields(formData) });
+
+  const kindRaw = text(formData, "kind");
+  const kind = kindRaw === "daily" || kindRaw === "weekly" ? kindRaw : "one_time";
+
+  const row =
+    kind === "one_time"
+      ? {
+          game_id,
+          title,
+          kind,
+          event_id: text(formData, "event_id") || null,
+          ...scheduleFields(formData),
+        }
+      : { game_id, title, kind };
+
+  const { error } = await supabase.from("tasks").insert(row);
   if (error) throw new Error(error.message);
   refresh();
 }
@@ -142,20 +158,6 @@ export async function toggleTask(id: string, done: boolean) {
 export async function deleteTask(id: string) {
   await assertAuth();
   const { error } = await supabase.from("tasks").delete().eq("id", id);
-  if (error) throw new Error(error.message);
-  refresh();
-}
-
-// ย้าย task ที่เลยกำหนดและยังไม่เสร็จ มาเป็นวันนี้
-export async function moveOverdueToToday() {
-  await assertAuth();
-  const today = await todayInBangkok();
-  const { error } = await supabase
-    .from("tasks")
-    .update({ due_on: today })
-    .is("done_at", null)
-    .eq("archived", false)
-    .lt("due_on", today);
   if (error) throw new Error(error.message);
   refresh();
 }
@@ -203,14 +205,6 @@ export async function addPatchCycle(formData: FormData) {
   refresh();
 }
 
-export async function deleteEvent(formData: FormData) {
-  await assertAuth();
-  const id = text(formData, "event_id");
-  const { error } = await supabase.from("game_events").delete().eq("id", id);
-  if (error) throw new Error(error.message);
-  refresh();
-}
-
 export async function deleteEstimatedEvents(formData: FormData) {
   await assertAuth();
   const game_id = text(formData, "game_id");
@@ -219,6 +213,54 @@ export async function deleteEstimatedEvents(formData: FormData) {
     .delete()
     .eq("game_id", game_id)
     .like("title", "%(ประมาณการ)");
+  if (error) throw new Error(error.message);
+  refresh();
+}
+
+// ย้าย task ที่เลยกำหนดและยังไม่เสร็จ มาเป็นวันนี้ (ไม่รวมงานพลาดของอีเวนต์ที่จบแล้ว)
+export async function moveOverdueToToday() {
+  await assertAuth();
+  const today = await todayInBangkok();
+  const { data, error } = await supabase
+    .from("tasks")
+    .select("id, game_events(ends_at)")
+    .is("done_at", null)
+    .eq("archived", false)
+    .eq("kind", "one_time")
+    .lt("due_on", today);
+  if (error) throw new Error(error.message);
+
+  const ids = (data ?? [])
+    .filter(
+      (t) =>
+        !isMissed(
+          { done_at: null, game_events: t.game_events as unknown as EventRef | EventRef[] | null },
+          today
+        )
+    )
+    .map((t) => t.id as string);
+
+  if (ids.length) {
+    const { error: e } = await supabase.from("tasks").update({ due_on: today }).in("id", ids);
+    if (e) throw new Error(e.message);
+  }
+  refresh();
+}
+
+export async function deleteEvent(formData: FormData) {
+  await assertAuth();
+  const id = text(formData, "event_id");
+  if (!id) return;
+  const today = await todayInBangkok();
+
+  // อีเวนต์ที่จบแล้ว: งานที่ยังไม่เสร็จคือ "พลาด" เก็บเข้าคลังก่อนลบ
+  // (ถ้าลบอีเวนต์ที่ยังไม่จบ งานที่ผูกไว้จะยังอยู่เป็น task ทั่วไป)
+  const { data: ev } = await supabase.from("game_events").select("ends_at").eq("id", id).maybeSingle();
+  if (ev && bangkokDate(ev.ends_at) <= today) {
+    await supabase.from("tasks").update({ archived: true }).eq("event_id", id).is("done_at", null);
+  }
+
+  const { error } = await supabase.from("game_events").delete().eq("id", id);
   if (error) throw new Error(error.message);
   refresh();
 }
@@ -284,6 +326,223 @@ export async function setGameIconFromUrl(gameId: string, artworkUrl: string) {
     .from("games")
     .update({ icon_url: `${data.publicUrl}?v=${Date.now()}` })
     .eq("id", gameId);
+  if (error) throw new Error(error.message);
+  refresh();
+}
+
+/* ---------- daily / weekly ---------- */
+
+function one<T>(v: T | T[] | null): T | null {
+  return (Array.isArray(v) ? v[0] : v) ?? null;
+}
+
+export async function toggleRecurring(taskId: string, done: boolean) {
+  await assertAuth();
+  const { data, error } = await supabase
+    .from("tasks")
+    .select(`id, kind, games(${RESET_COLUMNS})`)
+    .eq("id", taskId)
+    .single();
+  if (error || !data) throw new Error(error?.message ?? "ไม่พบ task");
+
+  const cfg = one(data.games as unknown as ResetConfig | ResetConfig[] | null);
+  if (!cfg || (data.kind !== "daily" && data.kind !== "weekly")) return;
+  const key = periodKey(data.kind, cfg, new Date());
+
+  if (done) {
+    const { error: e } = await supabase
+      .from("task_completions")
+      .upsert({ task_id: taskId, period_key: key }, { onConflict: "task_id,period_key", ignoreDuplicates: true });
+    if (e) throw new Error(e.message);
+  } else {
+    const { error: e } = await supabase
+      .from("task_completions")
+      .delete()
+      .eq("task_id", taskId)
+      .eq("period_key", key);
+    if (e) throw new Error(e.message);
+  }
+  refresh();
+}
+
+// ติ๊ก daily ของเกมนั้นเสร็จทั้งหมดในรอบนี้
+export async function completeAllDaily(formData: FormData) {
+  await assertAuth();
+  const game_id = text(formData, "game_id");
+  if (!game_id) return;
+
+  const { data: game, error: gErr } = await supabase
+    .from("games")
+    .select(RESET_COLUMNS)
+    .eq("id", game_id)
+    .single();
+  if (gErr || !game) throw new Error(gErr?.message ?? "ไม่พบเกม");
+
+  const { data: tasks, error: tErr } = await supabase
+    .from("tasks")
+    .select("id")
+    .eq("game_id", game_id)
+    .eq("kind", "daily")
+    .eq("archived", false);
+  if (tErr) throw new Error(tErr.message);
+
+  const key = periodKey("daily", game as unknown as ResetConfig, new Date());
+  const rows = (tasks ?? []).map((t) => ({ task_id: t.id as string, period_key: key }));
+  if (rows.length) {
+    const { error } = await supabase
+      .from("task_completions")
+      .upsert(rows, { onConflict: "task_id,period_key", ignoreDuplicates: true });
+    if (error) throw new Error(error.message);
+  }
+  refresh();
+}
+
+export async function renameTask(id: string, title: string) {
+  await assertAuth();
+  const t = title.trim();
+  if (!id || !t) return;
+  const { error } = await supabase.from("tasks").update({ title: t }).eq("id", id);
+  if (error) throw new Error(error.message);
+  refresh();
+}
+
+export async function updateGameReset(formData: FormData) {
+  await assertAuth();
+  const id = text(formData, "game_id");
+  const daily = text(formData, "daily_reset_time");
+  const weekly = text(formData, "weekly_reset_time");
+  const dow = Number(text(formData, "weekly_reset_dow"));
+  const okTime = (t: string) => /^\d{2}:\d{2}$/.test(t);
+  if (!id || !okTime(daily) || !okTime(weekly) || !Number.isInteger(dow) || dow < 0 || dow > 6) return;
+
+  const { error } = await supabase
+    .from("games")
+    .update({ daily_reset_time: daily, weekly_reset_dow: dow, weekly_reset_time: weekly })
+    .eq("id", id);
+  if (error) throw new Error(error.message);
+  refresh();
+}
+
+/* ---------- อีเวนต์ และความสะดวก ---------- */
+
+export async function listUpcomingEvents(gameId: string) {
+  await assertAuth();
+  const today = await todayInBangkok();
+  const { data, error } = await supabase
+    .from("game_events")
+    .select("id, title, starts_at, ends_at")
+    .eq("game_id", gameId)
+    .gt("ends_at", bangkokMidnight(today))
+    .order("starts_at")
+    .limit(20);
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((e) => ({
+    id: e.id as string,
+    title: e.title as string,
+    first: bangkokDate(e.starts_at),
+    last: addDays(bangkokDate(e.ends_at), -1), // ends_at เก็บแบบ exclusive
+  }));
+}
+
+// เพิ่ม task ใต้อีเวนต์ (กำหนดส่ง = วันสุดท้ายของอีเวนต์)
+export async function addEventTask(formData: FormData) {
+  await assertAuth();
+  const event_id = text(formData, "event_id");
+  const title = text(formData, "title");
+  if (!event_id || !title) return;
+
+  const { data: ev, error: evErr } = await supabase
+    .from("game_events")
+    .select("game_id, ends_at")
+    .eq("id", event_id)
+    .single();
+  if (evErr || !ev) throw new Error("ไม่พบอีเวนต์");
+
+  const { error } = await supabase.from("tasks").insert({
+    game_id: ev.game_id,
+    title,
+    kind: "one_time",
+    event_id,
+    due_on: addDays(bangkokDate(ev.ends_at), -1),
+  });
+  if (error) throw new Error(error.message);
+  refresh();
+}
+
+// เลื่อน task 1 วัน (ถ้าเลยกำหนดหรือครบกำหนดวันนี้ จะเลื่อนเป็นพรุ่งนี้)
+export async function snoozeTask(id: string) {
+  await assertAuth();
+  const today = await todayInBangkok();
+  const { data: t, error: e1 } = await supabase
+    .from("tasks")
+    .select("starts_on, due_on")
+    .eq("id", id)
+    .single();
+  if (e1 || !t || !t.due_on) return;
+
+  const base = t.due_on > today ? t.due_on : today;
+  const due_on = addDays(base, 1);
+  const starts_on = t.starts_on && t.starts_on > due_on ? due_on : t.starts_on;
+  const { error } = await supabase.from("tasks").update({ due_on, starts_on }).eq("id", id);
+  if (error) throw new Error(error.message);
+  refresh();
+}
+
+// ล้างอีเวนต์ที่จบนานกว่า 60 วันของเกมนั้น (งานที่ไม่ทันเก็บเข้าคลัง งานที่เสร็จแล้วยังอยู่)
+export async function purgeOldEvents(formData: FormData) {
+  await assertAuth();
+  const game_id = text(formData, "game_id");
+  if (!game_id) return;
+  const today = await todayInBangkok();
+
+  const { data, error } = await supabase
+    .from("game_events")
+    .select("id")
+    .eq("game_id", game_id)
+    .lt("ends_at", bangkokMidnight(addDays(today, -60)));
+  if (error) throw new Error(error.message);
+
+  const ids = (data ?? []).map((e) => e.id as string);
+  if (!ids.length) return;
+
+  await supabase.from("tasks").update({ archived: true }).in("event_id", ids).is("done_at", null);
+  const { error: e } = await supabase.from("game_events").delete().in("id", ids);
+  if (e) throw new Error(e.message);
+  refresh();
+}
+
+/* ---------- แจ้งเตือน ---------- */
+
+export async function savePushSubscription(sub: { endpoint: string; p256dh: string; auth: string }) {
+  await assertAuth();
+  if (!sub?.endpoint || !sub.p256dh || !sub.auth) return;
+  const { error } = await supabase
+    .from("push_subscriptions")
+    .upsert({ endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth }, { onConflict: "endpoint" });
+  if (error) throw new Error(error.message);
+}
+
+export async function removePushSubscription(endpoint: string) {
+  await assertAuth();
+  const { error } = await supabase.from("push_subscriptions").delete().eq("endpoint", endpoint);
+  if (error) throw new Error(error.message);
+}
+
+export async function sendTestNotification() {
+  await assertAuth();
+  const result = await deliver({
+    kind: "test",
+    title: "ทดสอบการแจ้งเตือน",
+    body: "ถ้าเห็นข้อความนี้ แปลว่าช่องทางนี้ใช้งานได้",
+    url: "/notifications",
+  });
+  refresh();
+  return result;
+}
+
+export async function clearNotifications() {
+  await assertAuth();
+  const { error } = await supabase.from("notifications").delete().not("id", "is", null);
   if (error) throw new Error(error.message);
   refresh();
 }

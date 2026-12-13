@@ -1,25 +1,40 @@
 import { Suspense } from "react";
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import {
   todayInBangkok,
   addDays,
   bangkokDate,
   bangkokMidnight,
+  dateRange,
   daysBetween,
+  dayLabel,
+  formatShort,
   relativeLabel,
   spanOf,
 } from "@/lib/dates";
 import { colorFor } from "@/lib/games";
+import { isMissed, type EventRef } from "@/lib/events";
 import { logout } from "@/app/login/actions";
+import { Capped } from "@/components/capped";
 import { GameIcon } from "@/components/game-icon";
-import { AlertIcon, ChartIcon, ClockIcon, SparklesIcon, CheckIcon } from "@/components/icons";
+import {
+  AlertIcon,
+  CheckIcon,
+  ChartIcon,
+  ClockIcon,
+  RepeatIcon,
+  SparklesIcon,
+} from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 type GameRef = { id: string; name: string; color: string | null; icon_url: string | null };
 type MaybeGame = GameRef | GameRef[] | null;
-type DoneRow = { id: string; done_at: string; game_id: string };
+type DoneRow = { done_at: string; game_id: string };
+type TaskRef = { kind: string; game_id: string };
+type CompRow = { period_key: string; completed_at: string; tasks: TaskRef | TaskRef[] | null };
 type OpenRow = {
   id: string;
   title: string;
@@ -28,14 +43,25 @@ type OpenRow = {
   due_on: string | null;
   game_id: string;
   games: MaybeGame;
+  game_events: EventRef | EventRef[] | null;
 };
-type EventRow = { id: string; title: string; starts_at: string; games: MaybeGame };
+type EventRow = { id: string; title: string; starts_at: string; ends_at: string; games: MaybeGame };
+type Day = { one: number; daily: number; weekly: number };
+type Chip = { id: string; name: string; color: string; icon_url: string | null };
+type GameStat = { game: Chip; one: number; daily: number; weekly: number; open: number };
 
-function chip(g: GameRef | null | undefined) {
-  return g ? { id: g.id, name: g.name, color: colorFor(g.id, g.color), icon_url: g.icon_url } : null;
+const RANGES = [
+  { v: 7, label: "7 วัน" },
+  { v: 28, label: "4 สัปดาห์" },
+  { v: 84, label: "12 สัปดาห์" },
+];
+
+function chipOf(g: GameRef): Chip {
+  return { id: g.id, name: g.name, color: colorFor(g.id, g.color), icon_url: g.icon_url };
 }
-function one(g: MaybeGame): GameRef | null {
-  return (Array.isArray(g) ? g[0] : g) ?? null;
+function maybeChip(g: MaybeGame): Chip | null {
+  const x = Array.isArray(g) ? g[0] : g;
+  return x ? chipOf(x) : null;
 }
 
 function Stat({
@@ -50,7 +76,7 @@ function Stat({
   danger?: boolean;
 }) {
   return (
-    <div className="rounded-2xl border p-4">
+    <div className="rounded-2xl bg-muted/30 p-4">
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 text-2xl font-semibold tracking-tight">{value}</p>
       {hint && (
@@ -62,32 +88,61 @@ function Stat({
   );
 }
 
-function Heading({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+function Heading({
+  icon,
+  children,
+  right,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+  right?: ReactNode;
+}) {
   return (
-    <h2 className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
-      {icon}
-      {children}
-    </h2>
+    <div className="flex items-center justify-between gap-3">
+      <h2 className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
+        {icon}
+        {children}
+      </h2>
+      {right}
+    </div>
   );
 }
 
-async function DashboardContent() {
+async function DashboardContent({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const sp = await searchParams;
+  const rawRange = Number(Array.isArray(sp.range) ? sp.range[0] : sp.range);
+  const days = RANGES.some((r) => r.v === rawRange) ? rawRange : 28;
+
   const today = await todayInBangkok();
-  const sinceIso = new Date(bangkokMidnight(addDays(today, -119))).toISOString();
+  const WINDOW = Math.max(days * 2, 120);
+  const since = addDays(today, -(WINDOW - 1));
+  const sinceIso = new Date(bangkokMidnight(since)).toISOString();
   const todayIso = new Date(bangkokMidnight(today)).toISOString();
   const eventsEndIso = new Date(bangkokMidnight(addDays(today, 31))).toISOString();
 
-  const [doneRes, openRes, gamesRes, eventsRes] = await Promise.all([
+  const [doneRes, compRes, openRes, gamesRes, eventsRes] = await Promise.all([
     supabase
       .from("tasks")
-      .select("id, done_at, game_id")
+      .select("done_at, game_id")
+      .eq("kind", "one_time")
       .not("done_at", "is", null)
       .gte("done_at", sinceIso),
     supabase
+      .from("task_completions")
+      .select("period_key, completed_at, tasks(kind, game_id)")
+      .gte("completed_at", sinceIso),
+    supabase
       .from("tasks")
-      .select("id, title, created_at, starts_on, due_on, game_id, games(id, name, color, icon_url)")
+      .select(
+        "id, title, created_at, starts_on, due_on, game_id, games(id, name, color, icon_url), game_events(ends_at)"
+      )
       .is("done_at", null)
-      .eq("archived", false),
+      .eq("archived", false)
+      .eq("kind", "one_time"),
     supabase
       .from("games")
       .select("id, name, color, icon_url")
@@ -95,43 +150,93 @@ async function DashboardContent() {
       .order("created_at"),
     supabase
       .from("game_events")
-      .select("id, title, starts_at, games(id, name, color, icon_url)")
-      .gte("starts_at", todayIso)
+      .select("id, title, starts_at, ends_at, games(id, name, color, icon_url)")
+      .gt("ends_at", todayIso)
       .lt("starts_at", eventsEndIso)
-      .order("starts_at")
-      .limit(6),
+      .order("starts_at"),
   ]);
-  for (const r of [doneRes, openRes, gamesRes, eventsRes]) {
+  for (const r of [doneRes, compRes, openRes, gamesRes, eventsRes]) {
     if (r.error) throw new Error(r.error.message);
   }
 
   const done = (doneRes.data ?? []) as unknown as DoneRow[];
-  const open = (openRes.data ?? []) as unknown as OpenRow[];
+  const comps = (compRes.data ?? []) as unknown as CompRow[];
   const games = (gamesRes.data ?? []) as GameRef[];
   const events = (eventsRes.data ?? []) as unknown as EventRow[];
+  // งาน "พลาด" ของอีเวนต์ที่จบแล้วไม่นับเป็นค้าง
+  const open = ((openRes.data ?? []) as unknown as OpenRow[]).filter(
+    (t) => !isMissed({ done_at: null, game_events: t.game_events }, today)
+  );
 
-  // จำนวน task ที่เสร็จในแต่ละวัน (ตามเวลาไทย)
-  const doneByDay = new Map<string, number>();
+  // ---- นับการเคลียร์ต่อวัน: ครั้งเดียว / รายวัน / รายสัปดาห์ ----
+  const act = new Map<string, Day>();
+  const bump = (d: string, k: keyof Day) => {
+    const cur = act.get(d) ?? { one: 0, daily: 0, weekly: 0 };
+    cur[k]++;
+    act.set(d, cur);
+  };
+  const from = addDays(today, -(days - 1));
+  const inRange = (d: string) => d >= from && d <= today;
+
+  const perGame = new Map<string, GameStat>();
+  for (const g of games) perGame.set(g.id, { game: chipOf(g), one: 0, daily: 0, weekly: 0, open: 0 });
+
   for (const t of done) {
     const d = bangkokDate(t.done_at);
-    doneByDay.set(d, (doneByDay.get(d) ?? 0) + 1);
+    bump(d, "one");
+    if (inRange(d)) {
+      const s = perGame.get(t.game_id);
+      if (s) s.one++;
+    }
   }
-  const sum = (from: number, to: number) => {
-    let n = 0;
-    for (let i = from; i <= to; i++) n += doneByDay.get(addDays(today, i)) ?? 0;
-    return n;
-  };
-  const last7 = sum(-6, 0);
-  const prev7 = sum(-13, -7);
-  const last30 = sum(-29, 0);
-  const delta = last7 - prev7;
+  for (const c of comps) {
+    const t = Array.isArray(c.tasks) ? c.tasks[0] : c.tasks;
+    if (!t) continue;
+    const kind: "daily" | "weekly" = t.kind === "weekly" ? "weekly" : "daily";
+    // daily นับตาม "วันของเกม" (period_key) ส่วน weekly นับตามวันที่ติ๊กจริง
+    const d = kind === "daily" ? c.period_key : bangkokDate(c.completed_at);
+    bump(d, kind);
+    if (inRange(d)) {
+      const s = perGame.get(t.game_id);
+      if (s) s[kind]++;
+    }
+  }
+  for (const t of open) {
+    const s = perGame.get(t.game_id);
+    if (s) s.open++;
+  }
 
-  // streak = จำนวนวันติดต่อกันที่มี task เสร็จอย่างน้อย 1 งาน (ถ้าวันนี้ยังไม่มี เริ่มนับจากเมื่อวาน)
+  const total = (d: string) => {
+    const x = act.get(d);
+    return x ? x.one + x.daily + x.weekly : 0;
+  };
+  const sumRange = (a: string, b: string, k?: keyof Day) =>
+    dateRange(a, b, 400).reduce((n, d) => {
+      const x = act.get(d);
+      if (!x) return n;
+      return n + (k ? x[k] : x.one + x.daily + x.weekly);
+    }, 0);
+
+  const cur = sumRange(from, today);
+  const prev = sumRange(addDays(from, -days), addDays(from, -1));
+  const curDaily = sumRange(from, today, "daily");
+  const curWeekly = sumRange(from, today, "weekly");
+  const delta = cur - prev;
+
+  // streak = จำนวนวันติดต่อกันที่เคลียร์อย่างน้อย 1 อย่าง (ถ้าวันนี้ยังไม่มี เริ่มนับจากเมื่อวาน)
   let streak = 0;
-  let cursor = doneByDay.has(today) ? today : addDays(today, -1);
-  while (doneByDay.has(cursor)) {
+  let cursor = total(today) ? today : addDays(today, -1);
+  while (total(cursor)) {
     streak++;
     cursor = addDays(cursor, -1);
+  }
+  let best = 0;
+  let run = 0;
+  for (const d of dateRange(since, today, 400)) {
+    if (total(d)) {
+      run++;
+      best = Math.max(best, run);
+    } else run = 0;
   }
 
   const overdue = open.filter((t) => {
@@ -139,87 +244,156 @@ async function DashboardContent() {
     return !!s && s.end < today;
   }).length;
 
-  // กราฟ 14 วัน
-  const days = Array.from({ length: 14 }, (_, i) => addDays(today, i - 13));
-  const max = Math.max(1, ...days.map((d) => doneByDay.get(d) ?? 0));
-
-  // สรุปรายเกม
-  const perGame = new Map(
-    games.map((g) => [g.id, { game: chip(g)!, done30: 0, open: 0 }])
-  );
-  const from30 = addDays(today, -29);
-  for (const t of done) {
-    if (bangkokDate(t.done_at) >= from30) {
-      const s = perGame.get(t.game_id);
-      if (s) s.done30++;
+  // ---- กราฟ: ≤28 วันเป็นรายวัน, 84 วันเป็นรายสัปดาห์ ----
+  type Bucket = { key: string; label: string; day: Day; now: boolean };
+  const buckets: Bucket[] = [];
+  if (days <= 28) {
+    for (const d of dateRange(from, today, 400)) {
+      buckets.push({
+        key: d,
+        label: String(Number(d.slice(8))),
+        day: act.get(d) ?? { one: 0, daily: 0, weekly: 0 },
+        now: d === today,
+      });
+    }
+  } else {
+    const weeks = days / 7;
+    for (let i = 0; i < weeks; i++) {
+      const start = addDays(from, i * 7);
+      const sum: Day = { one: 0, daily: 0, weekly: 0 };
+      for (let j = 0; j < 7; j++) {
+        const x = act.get(addDays(start, j));
+        if (x) {
+          sum.one += x.one;
+          sum.daily += x.daily;
+          sum.weekly += x.weekly;
+        }
+      }
+      buckets.push({ key: start, label: String(Number(start.slice(8))), day: sum, now: i === weeks - 1 });
     }
   }
-  for (const t of open) {
-    const s = perGame.get(t.game_id);
-    if (s) s.open++;
-  }
-  const rows = [...perGame.values()].sort((a, b) => b.done30 - a.done30 || b.open - a.open);
+  const maxBar = Math.max(1, ...buckets.map((b) => b.day.one + b.day.daily + b.day.weekly));
+  const seg = (n: number) => (n ? Math.max(Math.round((n / maxBar) * 72), 3) : 0);
+  const labelEvery = days <= 7 ? 1 : days <= 28 ? 7 : 3;
 
-  const oldest = [...open].sort((a, b) => a.created_at.localeCompare(b.created_at)).slice(0, 5);
+  // ---- รายเกม ----
+  const rows = [...perGame.values()]
+    .map((r) => ({ ...r, total: r.one + r.daily + r.weekly }))
+    .sort((a, b) => b.total - a.total || b.open - a.open || a.game.name.localeCompare(b.game.name));
+  const maxTotal = Math.max(1, ...rows.map((r) => r.total));
+
+  // ---- ค้างนานสุด: นับจากวันที่สร้าง ----
+  const oldest = [...open].sort((a, b) => a.created_at.localeCompare(b.created_at));
+
+  // ---- อีเวนต์: กำลังเปิดขึ้นก่อน ----
+  const eventItems = events
+    .map((e) => {
+      const first = bangkokDate(e.starts_at);
+      const last = addDays(bangkokDate(e.ends_at), -1);
+      return { e, first, last, active: first <= today, g: maybeChip(e.games) };
+    })
+    .sort((a, b) =>
+      (a.active ? `0${a.last}` : `1${a.first}`).localeCompare(b.active ? `0${b.last}` : `1${b.first}`)
+    );
 
   return (
     <div className="space-y-8">
-      <header>
+      <header className="space-y-4">
         <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
           <ChartIcon className="size-5 text-muted-foreground" />
           สถิติ
         </h1>
+        <div className="flex gap-1.5">
+          {RANGES.map((r) => (
+            <Link
+              key={r.v}
+              href={`/dashboard?range=${r.v}`}
+              className={cn(
+                "rounded-full px-3.5 py-1.5 text-xs transition-colors",
+                r.v === days
+                  ? "bg-foreground text-background"
+                  : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+              )}
+            >
+              {r.label}
+            </Link>
+          ))}
+        </div>
       </header>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat
-          label="เสร็จ 7 วันล่าสุด"
-          value={last7}
-          hint={
-            delta === 0
-              ? "เท่ากับสัปดาห์ก่อน"
-              : `${delta > 0 ? "+" : ""}${delta} จากสัปดาห์ก่อน`
-          }
+          label="เคลียร์ทั้งหมด"
+          value={cur}
+          hint={delta === 0 ? "เท่ากับช่วงก่อน" : `${delta > 0 ? "+" : ""}${delta} จากช่วงก่อน`}
         />
-        <Stat label="ทำต่อเนื่อง (วัน)" value={streak} hint={streak ? "มี task เสร็จทุกวัน" : "เริ่มใหม่ได้วันนี้"} />
+        <Stat
+          label="ต่อเนื่อง (วัน)"
+          value={streak}
+          hint={best > 0 ? `ดีที่สุด ${best} วัน` : "เริ่มใหม่ได้วันนี้"}
+        />
+        <Stat
+          label="ประจำวัน/สัปดาห์"
+          value={curDaily + curWeekly}
+          hint={`รายวัน ${curDaily} · สัปดาห์ ${curWeekly}`}
+        />
         <Stat
           label="ค้างอยู่"
           value={open.length}
           hint={overdue ? `เลยกำหนด ${overdue}` : "ไม่มีงานเลยกำหนด"}
           danger={overdue > 0}
         />
-        <Stat label="เสร็จ 30 วันล่าสุด" value={last30} />
       </div>
 
       <section className="space-y-3">
-        <Heading icon={<CheckIcon className="size-4" />}>งานที่เสร็จ 14 วันล่าสุด</Heading>
-        <div className="flex h-28 items-end gap-1.5">
-          {days.map((d) => {
-            const n = doneByDay.get(d) ?? 0;
-            const h = n ? Math.max(Math.round((n / max) * 72), 6) : 2;
-            return (
-              <div key={d} className="flex flex-1 flex-col items-center justify-end gap-1">
-                <span className="h-3 text-[10px] leading-3 text-muted-foreground">{n || ""}</span>
-                <div
-                  className={cn("w-full rounded-t", d === today ? "bg-foreground" : "bg-foreground/30")}
-                  style={{ height: h }}
-                />
-                <span className="text-[10px] text-muted-foreground">{Number(d.slice(8))}</span>
+        <Heading
+          icon={<CheckIcon className="size-4" />}
+          right={
+            <span className="flex items-center gap-3 text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1">
+                <span className="size-2 rounded-sm bg-foreground" />
+                ครั้งเดียว
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="size-2 rounded-sm bg-foreground/55" />
+                รายวัน
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="size-2 rounded-sm bg-foreground/25" />
+                สัปดาห์
+              </span>
+            </span>
+          }
+        >
+          สิ่งที่เคลียร์
+        </Heading>
+        <div className="flex h-28 items-end gap-1">
+          {buckets.map((b, i) => (
+            <div key={b.key} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1">
+              <div
+                className={cn("flex w-full flex-col-reverse overflow-hidden rounded-t", b.now && "ring-1 ring-foreground/30")}
+              >
+                <div className="bg-foreground" style={{ height: seg(b.day.one) }} />
+                <div className="bg-foreground/55" style={{ height: seg(b.day.daily) }} />
+                <div className="bg-foreground/25" style={{ height: seg(b.day.weekly) }} />
               </div>
-            );
-          })}
+              <span className="h-3 text-[10px] leading-3 text-muted-foreground">
+                {i % labelEvery === 0 || i === buckets.length - 1 ? b.label : ""}
+              </span>
+            </div>
+          ))}
         </div>
       </section>
 
-      <section className="space-y-3">
-        <Heading icon={<ChartIcon className="size-4" />}>รายเกม (เสร็จ 30 วัน / ค้างอยู่)</Heading>
+      <section className="space-y-2">
+        <Heading icon={<ChartIcon className="size-4" />}>รายเกม (เคลียร์ในช่วงนี้)</Heading>
         {rows.length ? (
-          <ul className="space-y-3">
-            {rows.map((r) => {
-              const total = r.done30 + r.open;
-              const pct = total ? Math.round((r.done30 / total) * 100) : 0;
-              return (
-                <li key={r.game.id} className="space-y-1.5">
+          <ul>
+            <Capped
+              limit={6}
+              noun="เกม"
+              items={rows.map((r) => (
+                <li key={r.game.id} className="space-y-1.5 py-1.5">
                   <div className="flex items-center gap-2.5">
                     <GameIcon
                       name={r.game.name}
@@ -228,20 +402,26 @@ async function DashboardContent() {
                       size={22}
                       className="rounded"
                     />
-                    <span className="min-w-0 flex-1 truncate text-sm">{r.game.name}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      เสร็จ {r.done30} · ค้าง {r.open}
-                    </span>
+                    <Link
+                      href={`/games/${r.game.id}`}
+                      className="min-w-0 flex-1 truncate text-sm hover:underline"
+                    >
+                      {r.game.name}
+                    </Link>
+                    <span className="shrink-0 text-sm tabular-nums">{r.total}</span>
                   </div>
                   <div className="h-1 overflow-hidden rounded-full bg-muted">
                     <div
                       className="h-full rounded-full"
-                      style={{ width: `${pct}%`, backgroundColor: r.game.color }}
+                      style={{ width: `${(r.total / maxTotal) * 100}%`, backgroundColor: r.game.color }}
                     />
                   </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    รายวัน {r.daily} · สัปดาห์ {r.weekly} · task {r.one} · ค้าง {r.open}
+                  </p>
                 </li>
-              );
-            })}
+              ))}
+            />
           </ul>
         ) : (
           <p className="text-sm text-muted-foreground">ยังไม่มีเกม</p>
@@ -249,25 +429,47 @@ async function DashboardContent() {
       </section>
 
       <section className="space-y-2">
-        <Heading icon={<AlertIcon className="size-4" />}>ดองนานสุด</Heading>
+        <Heading icon={<AlertIcon className="size-4" />}>ค้างนานสุด (นับจากวันที่สร้าง)</Heading>
         {oldest.length ? (
           <ul>
-            {oldest.map((t) => {
-              const g = chip(one(t.games));
-              const age = daysBetween(bangkokDate(t.created_at), today);
-              return (
-                <li key={t.id} className="flex items-center gap-3 px-1 py-2 text-sm">
-                  {g && (
-                    <GameIcon name={g.name} color={g.color} src={g.icon_url} size={18} className="rounded-sm" />
-                  )}
-                  <span className="min-w-0 flex-1 truncate">{t.title}</span>
-                  <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                    <ClockIcon className="size-3" />
-                    {age} วัน
-                  </span>
-                </li>
-              );
-            })}
+            <Capped
+              limit={5}
+              noun="รายการ"
+              items={oldest.map((t) => {
+                const g = maybeChip(t.games);
+                const created = bangkokDate(t.created_at);
+                const age = daysBetween(created, today);
+                const span = spanOf(t);
+                const late = !!span && span.end < today;
+                return (
+                  <li key={t.id}>
+                    <Link
+                      href={`/games/${t.game_id}`}
+                      className="flex items-center gap-3 rounded-lg px-1 py-2 transition-colors hover:bg-accent/50"
+                    >
+                      {g && (
+                        <GameIcon name={g.name} color={g.color} src={g.icon_url} size={20} className="rounded" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm">{t.title}</p>
+                        <p className="text-xs text-muted-foreground">สร้างเมื่อ {formatShort(created)}</p>
+                      </div>
+                      <div className="shrink-0 space-y-0.5 text-right text-xs">
+                        <p className="flex items-center justify-end gap-1 text-muted-foreground">
+                          <ClockIcon className="size-3" />
+                          {age === 0 ? "สร้างวันนี้" : `สร้างมา ${age} วัน`}
+                        </p>
+                        {span && (
+                          <p className={late ? "text-destructive" : "text-muted-foreground"}>
+                            {late ? "เลยกำหนด" : `กำหนด ${dayLabel(span.end, today)}`}
+                          </p>
+                        )}
+                      </div>
+                    </Link>
+                  </li>
+                );
+              })}
+            />
           </ul>
         ) : (
           <p className="text-sm text-muted-foreground">ไม่มีงานค้าง</p>
@@ -276,24 +478,27 @@ async function DashboardContent() {
 
       <section className="space-y-2">
         <Heading icon={<SparklesIcon className="size-4" />}>อัปเดตและอีเวนต์ใน 30 วัน</Heading>
-        {events.length ? (
+        {eventItems.length ? (
           <ul>
-            {events.map((e) => {
-              const g = chip(one(e.games));
-              return (
+            <Capped
+              limit={4}
+              noun="อีเวนต์"
+              items={eventItems.map(({ e, first, last, active, g }) => (
                 <li key={e.id} className="flex items-center gap-3 px-1 py-2 text-sm">
-                  {g && (
-                    <GameIcon name={g.name} color={g.color} src={g.icon_url} size={18} className="rounded-sm" />
-                  )}
+                  {g && <GameIcon name={g.name} color={g.color} src={g.icon_url} size={20} className="rounded" />}
                   <span className="min-w-0 flex-1 truncate">
                     {g?.name} · {e.title}
                   </span>
                   <span className="shrink-0 text-xs text-muted-foreground">
-                    {relativeLabel(bangkokDate(e.starts_at), today)}
+                    {active
+                      ? first === last
+                        ? "วันนี้"
+                        : `กำลังเปิด · จบ ${dayLabel(last, today)}`
+                      : relativeLabel(first, today)}
                   </span>
                 </li>
-              );
-            })}
+              ))}
+            />
           </ul>
         ) : (
           <p className="text-sm text-muted-foreground">ไม่มีอีเวนต์</p>
@@ -302,18 +507,24 @@ async function DashboardContent() {
 
       <div className="border-t pt-6">
         <form action={logout}>
-          <Button type="submit" variant="outline" size="sm">ออกจากระบบ</Button>
+          <Button type="submit" variant="outline" size="sm">
+            ออกจากระบบ
+          </Button>
         </form>
       </div>
     </div>
   );
 }
 
-export default function DashboardPage() {
+export default function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   return (
     <div className="mx-auto max-w-2xl">
       <Suspense fallback={<p className="text-muted-foreground">กำลังโหลด...</p>}>
-        <DashboardContent />
+        <DashboardContent searchParams={searchParams} />
       </Suspense>
     </div>
   );

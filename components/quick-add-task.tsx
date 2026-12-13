@@ -2,15 +2,24 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
-import { addTask } from "@/app/actions";
+import { addTask, listUpcomingEvents } from "@/app/actions";
 import { AddGameButton } from "@/components/add-game-button";
-import { CalendarIcon, ClockIcon, PlusIcon, XIcon } from "@/components/icons";
+import { CalendarIcon, ClockIcon, PlusIcon, SparklesIcon, XIcon } from "@/components/icons";
 import { MiniCalendar } from "@/components/mini-calendar";
 import { formatShort } from "@/lib/date-utils";
 import { cn } from "@/lib/utils";
 
 type G = { id: string; name: string };
 type Props = { games: G[]; today: string; tomorrow: string; defaultDue?: string };
+type Kind = "one_time" | "daily" | "weekly";
+type Ev = { id: string; title: string; first: string; last: string };
+
+const LAST_GAME_KEY = "gp:lastGame";
+const KIND_LABEL: Record<Kind, string> = {
+  one_time: "ครั้งเดียว",
+  daily: "ทุกวัน",
+  weekly: "ทุกสัปดาห์",
+};
 
 const pill = "inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-sm transition-colors";
 const pillOff = "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground";
@@ -42,11 +51,24 @@ function AddDialog({
 }: Props & { onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
+  const [kind, setKind] = useState<Kind>("one_time");
+  const [gameId, setGameId] = useState(() => {
+    if (games.length === 1) return games[0].id;
+    try {
+      const saved = localStorage.getItem(LAST_GAME_KEY);
+      if (saved && games.some((g) => g.id === saved)) return saved;
+    } catch {
+      /* ignore */
+    }
+    return games[0].id;
+  });
   const [due, setDue] = useState(defaultDue); // วันที่จบ/กำหนด
   const [startDate, setStartDate] = useState("");
   const [startTime, setStartTime] = useState("");
   const [dueTime, setDueTime] = useState("");
-  const [panel, setPanel] = useState<"" | "date" | "time">("");
+  const [eventId, setEventId] = useState("");
+  const [events, setEvents] = useState<Ev[] | null>(null);
+  const [panel, setPanel] = useState<"" | "date" | "time" | "event">("");
   const [pickStart, setPickStart] = useState(false);
   const [keepOpen, setKeepOpen] = useState(false);
 
@@ -57,6 +79,33 @@ function AddDialog({
 
   const customDue = !!due && due !== today && due !== tomorrow;
   const hasTime = !!(startDate || startTime || dueTime);
+  const picked = events?.find((e) => e.id === eventId);
+
+  function changeGame(id: string) {
+    setGameId(id);
+    setEventId("");
+    setEvents(null);
+    if (panel === "event") setPanel("");
+  }
+
+  async function toggleEventPanel() {
+    if (panel === "event") return setPanel("");
+    setPanel("event");
+    if (events === null) {
+      try {
+        setEvents(await listUpcomingEvents(gameId));
+      } catch {
+        setEvents([]);
+      }
+    }
+  }
+
+  function clearTimes() {
+    setStartDate("");
+    setStartTime("");
+    setDueTime("");
+    setPickStart(false);
+  }
 
   // กดซ้ำเพื่อยกเลิกวัน
   const quick = (label: string, value: string) => (
@@ -72,25 +121,23 @@ function AddDialog({
     </button>
   );
 
-  function clearTimes() {
-    setStartDate("");
-    setStartTime("");
-    setDueTime("");
-    setPickStart(false);
-  }
-
   return (
     <dialog
       ref={dialogRef}
       onClose={onClose}
       onClick={(e) => {
-        if (e.target === dialogRef.current) dialogRef.current?.close(); // คลิกพื้นหลังเพื่อปิด
+        if (e.target === dialogRef.current) dialogRef.current?.close();
       }}
       className="m-0 mt-auto max-h-[90dvh] w-full max-w-none overflow-y-auto rounded-t-3xl bg-background p-0 text-foreground shadow-2xl backdrop:bg-black/40 open:animate-in open:fade-in open:slide-in-from-bottom-4 sm:m-auto sm:w-[28rem] sm:rounded-3xl sm:border"
     >
       <form
         action={async (fd) => {
           await addTask(fd);
+          try {
+            localStorage.setItem(LAST_GAME_KEY, gameId);
+          } catch {
+            /* ignore */
+          }
           if (keepOpen) {
             clearTimes();
             setPanel("");
@@ -128,7 +175,8 @@ function AddDialog({
         ) : (
           <select
             name="game_id"
-            defaultValue={games[0].id}
+            value={gameId}
+            onChange={(e) => changeGame(e.target.value)}
             className="h-8 w-full rounded-full bg-muted/60 px-3.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             {games.map((g) => (
@@ -137,131 +185,216 @@ function AddDialog({
           </select>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {quick("วันนี้", today)}
-          {quick("พรุ่งนี้", tomorrow)}
-          <button
-            type="button"
-            onClick={() => setPanel(panel === "date" ? "" : "date")}
-            className={cn(pill, customDue || panel === "date" ? pillOn : pillOff)}
-          >
-            <CalendarIcon className="size-4" />
-            {customDue ? formatShort(due) : "เลือกวัน"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setPanel(panel === "time" ? "" : "time")}
-            className={cn(pill, "ml-auto", panel === "time" || hasTime ? pillOn : pillOff)}
-          >
-            <ClockIcon className="size-4" />
-            เวลา
-          </button>
-        </div>
-
-        {panel === "date" && (
-          <div className="rounded-2xl bg-muted/40 p-3">
-            <MiniCalendar
-              value={due}
-              today={today}
-              onChange={(d) => {
-                setDue(d);
+        <div className="flex rounded-full bg-muted/60 p-0.5 text-sm">
+          {(["one_time", "daily", "weekly"] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => {
+                setKind(k);
                 setPanel("");
               }}
-            />
-            <div className="mt-1 flex justify-between px-1">
-              <button
-                type="button"
-                className={linkBtn}
-                onClick={() => {
-                  setDue(today);
-                  setPanel("");
-                }}
-              >
-                วันนี้
-              </button>
-              <button
-                type="button"
-                className={linkBtn}
-                onClick={() => {
-                  setDue("");
-                  setPanel("");
-                }}
-              >
-                ล้างวัน
-              </button>
-            </div>
-          </div>
-        )}
+              className={cn(
+                "flex-1 rounded-full py-1.5 transition-colors",
+                kind === k ? "bg-background shadow-sm" : "text-muted-foreground"
+              )}
+            >
+              {KIND_LABEL[k]}
+            </button>
+          ))}
+        </div>
 
-        {panel === "time" && (
-          <div className="space-y-3 rounded-2xl bg-muted/40 p-3">
-            <div className="flex items-center gap-2">
-              <span className="w-10 shrink-0 text-sm text-muted-foreground">เริ่ม</span>
+        {kind !== "one_time" ? (
+          <p className="text-xs text-muted-foreground">
+            รีเซ็ตตามเวลาของเกม ติ๊กเสร็จได้ทุกรอบ ตั้งเวลารีเซ็ตได้ที่หน้าเกม
+          </p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              {quick("วันนี้", today)}
+              {quick("พรุ่งนี้", tomorrow)}
               <button
                 type="button"
-                onClick={() => setPickStart((v) => !v)}
-                className={cn(
-                  "flex h-9 flex-1 items-center gap-1.5 rounded-lg bg-background px-3 text-sm",
-                  !startDate && "text-muted-foreground"
-                )}
+                onClick={() => setPanel(panel === "date" ? "" : "date")}
+                className={cn(pill, customDue || panel === "date" ? pillOn : pillOff)}
               >
                 <CalendarIcon className="size-4" />
-                {startDate ? formatShort(startDate) : "วันที่เริ่ม"}
+                {customDue ? formatShort(due) : "เลือกวัน"}
               </button>
-              <input
-                type="time"
-                value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
-                aria-label="เวลาเริ่ม"
-                className={timeField}
-              />
+              <button
+                type="button"
+                onClick={toggleEventPanel}
+                className={cn(pill, picked || panel === "event" ? pillOn : pillOff)}
+              >
+                <SparklesIcon className="size-4" />
+                <span className="max-w-32 truncate">{picked ? picked.title : "อีเวนต์"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanel(panel === "time" ? "" : "time")}
+                className={cn(pill, panel === "time" || hasTime ? pillOn : pillOff)}
+              >
+                <ClockIcon className="size-4" />
+                เวลา
+              </button>
             </div>
 
-            {pickStart && (
-              <div className="rounded-xl bg-background p-2">
+            {panel === "date" && (
+              <div className="rounded-2xl bg-muted/40 p-3">
                 <MiniCalendar
-                  value={startDate}
+                  value={due}
                   today={today}
                   onChange={(d) => {
-                    setStartDate(d);
-                    setPickStart(false);
+                    setDue(d);
+                    setPanel("");
                   }}
                 />
-                <div className="mt-1 flex justify-end px-1">
+                <div className="mt-1 flex justify-between px-1">
                   <button
                     type="button"
                     className={linkBtn}
                     onClick={() => {
-                      setStartDate("");
-                      setPickStart(false);
+                      setDue(today);
+                      setPanel("");
                     }}
                   >
-                    ล้างวันเริ่ม
+                    วันนี้
+                  </button>
+                  <button
+                    type="button"
+                    className={linkBtn}
+                    onClick={() => {
+                      setDue("");
+                      setPanel("");
+                    }}
+                  >
+                    ล้างวัน
                   </button>
                 </div>
               </div>
             )}
 
-            <div className="flex items-center gap-2">
-              <span className="w-10 shrink-0 text-sm text-muted-foreground">จบ</span>
-              <span className="flex-1 truncate text-sm text-muted-foreground">
-                {due ? formatShort(due) : "ยังไม่ได้เลือกวัน"}
-              </span>
-              <input
-                type="time"
-                value={dueTime}
-                onChange={(e) => setDueTime(e.target.value)}
-                aria-label="เวลาจบ"
-                className={timeField}
-              />
-            </div>
-
-            {hasTime && (
-              <button type="button" className={linkBtn} onClick={clearTimes}>
-                ล้างเวลาทั้งหมด
-              </button>
+            {panel === "event" && (
+              <div className="rounded-2xl bg-muted/40 p-2">
+                {events === null ? (
+                  <p className="px-2 py-2 text-sm text-muted-foreground">กำลังโหลด...</p>
+                ) : events.length === 0 ? (
+                  <p className="px-2 py-2 text-sm text-muted-foreground">
+                    เกมนี้ยังไม่มีอีเวนต์ที่กำลังจะมา
+                  </p>
+                ) : (
+                  <ul className="max-h-48 overflow-y-auto">
+                    {events.map((ev) => (
+                      <li key={ev.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEventId(ev.id);
+                            setDue(ev.last); // กำหนดส่ง = วันสุดท้ายของอีเวนต์
+                            setPanel("");
+                          }}
+                          className={cn(
+                            "flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-accent",
+                            ev.id === eventId && "bg-accent"
+                          )}
+                        >
+                          <span className="min-w-0 flex-1 truncate">{ev.title}</span>
+                          <span className="shrink-0 text-xs text-muted-foreground">
+                            {ev.first === ev.last
+                              ? formatShort(ev.first)
+                              : `${formatShort(ev.first)} – ${formatShort(ev.last)}`}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {eventId && (
+                  <button
+                    type="button"
+                    className={cn(linkBtn, "mt-1 px-2")}
+                    onClick={() => {
+                      setEventId("");
+                      setPanel("");
+                    }}
+                  >
+                    ไม่ผูกกับอีเวนต์
+                  </button>
+                )}
+              </div>
             )}
-          </div>
+
+            {panel === "time" && (
+              <div className="space-y-3 rounded-2xl bg-muted/40 p-3">
+                <div className="flex items-center gap-2">
+                  <span className="w-10 shrink-0 text-sm text-muted-foreground">เริ่ม</span>
+                  <button
+                    type="button"
+                    onClick={() => setPickStart((v) => !v)}
+                    className={cn(
+                      "flex h-9 flex-1 items-center gap-1.5 rounded-lg bg-background px-3 text-sm",
+                      !startDate && "text-muted-foreground"
+                    )}
+                  >
+                    <CalendarIcon className="size-4" />
+                    {startDate ? formatShort(startDate) : "วันที่เริ่ม"}
+                  </button>
+                  <input
+                    type="time"
+                    value={startTime}
+                    onChange={(e) => setStartTime(e.target.value)}
+                    aria-label="เวลาเริ่ม"
+                    className={timeField}
+                  />
+                </div>
+
+                {pickStart && (
+                  <div className="rounded-xl bg-background p-2">
+                    <MiniCalendar
+                      value={startDate}
+                      today={today}
+                      onChange={(d) => {
+                        setStartDate(d);
+                        setPickStart(false);
+                      }}
+                    />
+                    <div className="mt-1 flex justify-end px-1">
+                      <button
+                        type="button"
+                        className={linkBtn}
+                        onClick={() => {
+                          setStartDate("");
+                          setPickStart(false);
+                        }}
+                      >
+                        ล้างวันเริ่ม
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <span className="w-10 shrink-0 text-sm text-muted-foreground">จบ</span>
+                  <span className="flex-1 truncate text-sm text-muted-foreground">
+                    {due ? formatShort(due) : "ยังไม่ได้เลือกวัน"}
+                  </span>
+                  <input
+                    type="time"
+                    value={dueTime}
+                    onChange={(e) => setDueTime(e.target.value)}
+                    aria-label="เวลาจบ"
+                    className={timeField}
+                  />
+                </div>
+
+                {hasTime && (
+                  <button type="button" className={linkBtn} onClick={clearTimes}>
+                    ล้างเวลาทั้งหมด
+                  </button>
+                )}
+              </div>
+            )}
+          </>
         )}
 
         <SubmitButton />
@@ -276,6 +409,8 @@ function AddDialog({
           เพิ่มต่อเนื่อง (ไม่ปิดหน้าต่าง)
         </label>
 
+        <input type="hidden" name="kind" value={kind} />
+        <input type="hidden" name="event_id" value={eventId} />
         <input type="hidden" name="starts_on" value={startDate} />
         <input type="hidden" name="start_time" value={startTime} />
         <input type="hidden" name="due_on" value={due} />

@@ -14,7 +14,7 @@ async function GameList() {
   const today = await todayInBangkok();
   const [gamesRes, tasksRes, eventsRes] = await Promise.all([
     supabase.from("games").select("id, name, color, status, icon_url").order("created_at"),
-    supabase.from("tasks").select("game_id").is("done_at", null).eq("archived", false),
+    supabase.from("tasks").select("game_id").is("done_at", null).eq("archived", false).eq("kind", "one_time"),
     supabase
       .from("game_events")
       .select("game_id, title, starts_at")
