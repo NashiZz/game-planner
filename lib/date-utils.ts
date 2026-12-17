@@ -64,11 +64,25 @@ export type Schedule = {
   due_time: string | null;
 };
 
-export function scheduleLabel(s: Schedule, today: string): string {
+export function scheduleLabel(s: Schedule, today: string, opts?: { day?: string }): string {
+  const day = opts?.day;
   const sd = s.starts_on;
   const dd = s.due_on;
   const st = hm(s.start_time);
   const dt = hm(s.due_time);
+
+  // โหมดปฏิทิน: ดูของ "วันที่เลือก" จึงใช้วันที่จริง ไม่ใช้เมื่อวาน/พรุ่งนี้ (ซึ่งนับจากวันนี้)
+  if (day) {
+    const abs = (d: string, t: string) => (t ? `${formatShort(d)} ${t}` : formatShort(d));
+    if (sd && dd) {
+      if (sd === dd) return [st, dt].filter(Boolean).join("–");
+      return `${abs(sd, st)} → ${abs(dd, dt)}`;
+    }
+    if (dd) return dd === day ? (dt ? `กำหนด ${dt}` : "ครบกำหนด") : `กำหนด ${abs(dd, dt)}`;
+    if (sd) return sd === day ? (st ? `เริ่ม ${st}` : "เริ่ม") : `เริ่ม ${abs(sd, st)}`;
+    return "";
+  }
+
   const withTime = (d: string, t: string) =>
     t ? `${dayLabel(d, today)} ${t}` : dayLabel(d, today);
 

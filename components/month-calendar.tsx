@@ -23,7 +23,7 @@ const MAX_LANES = 3; // จำนวนชั้นของแถบยาว�
 const MAX_CHIPS = 2; // จำนวนแถบเล็ก (งานวันเดียว) ต่อวัน
 
 export type CalItem =
-  | { kind: "task"; id: string; game: GameChip; task: TaskData; start: string; end: string }
+  | { kind: "task"; id: string; game: GameChip; task: TaskData; start: string; end: string; hidden?: boolean }
   | { kind: "event"; id: string; game: GameChip; title: string; start: string; end: string };
 
 type Seg = { it: CalItem; col: number; span: number; lane: number; left: boolean; right: boolean };
@@ -92,6 +92,17 @@ function layoutWeek(days: string[], spanning: CalItem[]) {
   return { segs, lanes: laneEnds.length, hidden };
 }
 
+function eventNote(it: { start: string; end: string }, selected: string, today: string) {
+  const parts: string[] = [];
+  if (it.start !== it.end) {
+    parts.push(`${formatShort(it.start)} – ${formatShort(it.end)}`);
+    parts.push(`วันที่ ${daysBetween(it.start, selected) + 1}/${daysBetween(it.start, it.end) + 1}`);
+  }
+  if (it.end < today) parts.push("จบแล้ว");
+  else if (it.start > today) parts.push("ยังไม่เริ่ม");
+  return parts.join(" · ");
+}
+
 function Week({
   days,
   month,
@@ -149,8 +160,8 @@ function Week({
               className={cn(
                 "flex size-6 items-center justify-center rounded-full text-xs",
                 !inMonth && "text-muted-foreground/50",
-                isToday && "bg-foreground font-medium text-background",
-                d === selected && !isToday && "ring-1 ring-foreground"
+                isToday && "bg-primary font-medium text-primary-foreground",
+                d === selected && !isToday && "ring-1 ring-primary"
               )}
             >
               {Number(d.slice(8))}
@@ -252,6 +263,7 @@ export function MonthCalendar({
     };
     for (const it of shown) {
       for (const d of dateRange(it.start, it.end)) push(byDay, d, it);
+      if (it.kind === "task" && it.hidden) continue; // ยังอยู่ในรายการของวัน แต่ไม่วาดบนตาราง
       if (it.start === it.end) push(singles, it.start, it);
       else spanning.push(it);
     }
@@ -300,7 +312,7 @@ export function MonthCalendar({
               className={cn(
                 "h-7 rounded-full px-3 text-xs transition-colors",
                 only === null
-                  ? "bg-foreground text-background"
+                  ? "bg-primary text-primary-foreground"
                   : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
               )}
             >
@@ -350,7 +362,7 @@ export function MonthCalendar({
         <h3 className="flex items-center gap-2 text-sm font-medium">
           {formatLong(selected)}
           {selected === today && (
-            <span className="rounded-full bg-foreground px-2 py-0.5 text-[11px] font-normal text-background">วันนี้</span>
+            <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-normal text-primary-foreground">วันนี้</span>
           )}
         </h3>
 
@@ -358,20 +370,20 @@ export function MonthCalendar({
           <ul>
             {dayItems.map((it) =>
               it.kind === "task" ? (
-                <TaskRow key={it.id} task={it.task} today={today} game={it.game} />
+                <TaskRow key={it.id} task={it.task} today={today} game={it.game} day={selected} />
               ) : (
-                <li key={it.id} className={cn("flex items-center gap-3 rounded-lg px-2 py-2 text-sm", it.end < today && "opacity-60")}>
+                <li
+                  key={it.id}
+                  className={cn("flex items-center gap-3 rounded-lg px-2 py-2 text-sm", it.end < today && "opacity-60")}
+                >
                   <SparklesIcon className="size-5 shrink-0 text-muted-foreground" />
                   <GameIcon name={it.game.name} color={it.game.color} src={it.game.icon_url} size={16} className="rounded-sm" />
                   <span className="min-w-0 flex-1">
                     {it.game.name} · {it.title}
                   </span>
-                  {it.start !== it.end && (
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {formatShort(it.start)} – {formatShort(it.end)} · วันที่ {daysBetween(it.start, selected) + 1}/
-                      {daysBetween(it.start, it.end) + 1}
-                    </span>
-                  )}
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {eventNote(it, selected, today)}
+                  </span>
                 </li>
               )
             )}

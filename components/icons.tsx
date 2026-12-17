@@ -164,3 +164,13 @@ export const BellIcon = ({ className }: P) => (
     <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
   </Svg>
 );
+
+export const SpinnerIcon = ({ className }: P) => (
+  <Svg className={className}>
+    <path d="M21 12a9 9 0 1 1-6.2-8.55" />
+  </Svg>
+);
+
+export const MinusIcon = ({ className }: P) => (
+  <Svg className={className}><path d="M5 12h14" /></Svg>
+);

@@ -58,8 +58,8 @@ export function RecurringRow({
         className={cn(
           "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors",
           done
-            ? "border-transparent bg-foreground text-background"
-            : "border-muted-foreground/40 hover:border-foreground"
+            ? "border-transparent bg-primary text-primary-foreground"
+            : "border-muted-foreground/40 hover:border-primary"
         )}
       >
         {done && <CheckIcon className="size-3" />}

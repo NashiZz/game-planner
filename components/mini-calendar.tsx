@@ -11,12 +11,21 @@ export function MiniCalendar({
   value,
   today,
   onChange,
+  start,
+  end,
 }: {
-  value: string; // YYYY-MM-DD หรือ "" ถ้ายังไม่เลือก
+  value?: string; // โหมดเลือกวันเดียว
   today: string;
   onChange: (date: string) => void;
+  start?: string; // ส่ง start/end มา = โหมดเลือกช่วงวัน ("" = ยังไม่เลือก)
+  end?: string;
 }) {
-  const [month, setMonth] = useState((value || today).slice(0, 7));
+  const ranged = start !== undefined || end !== undefined;
+  const s = start ?? "";
+  const e = end ?? "";
+  const hasRange = !!s && !!e && s < e;
+
+  const [month, setMonth] = useState((e || s || value || today).slice(0, 7));
   const cells = monthGrid(month);
 
   const nav =
@@ -42,29 +51,45 @@ export function MiniCalendar({
         ))}
       </div>
 
-      <div className="grid grid-cols-7 gap-y-0.5">
+      <div className="grid grid-cols-7">
         {cells.map((d) => {
           const inMonth = d.startsWith(month);
-          const selected = d === value;
           const isToday = d === today;
+          const selected = ranged ? d === s || d === e : d === value;
+          const band = hasRange && d > s && d < e;
+          const bandStart = hasRange && d === s;
+          const bandEnd = hasRange && d === e;
+
           return (
-            <button
-              key={d}
-              type="button"
-              onClick={() => onChange(d)}
-              className={cn(
-                "mx-auto flex size-9 items-center justify-center rounded-full text-sm transition-colors",
-                selected
-                  ? "bg-foreground font-medium text-background"
-                  : cn(
-                      "hover:bg-accent",
-                      !inMonth && "text-muted-foreground/40",
-                      isToday && "ring-1 ring-foreground/40"
-                    )
+            <div key={d} className="relative flex justify-center py-0.5">
+              {(band || bandStart || bandEnd) && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "absolute inset-y-0.5 bg-primary/12",
+                    band && "inset-x-0",
+                    bandStart && "left-1/2 right-0",
+                    bandEnd && "left-0 right-1/2"
+                  )}
+                />
               )}
-            >
-              {Number(d.slice(8))}
-            </button>
+              <button
+                type="button"
+                onClick={() => onChange(d)}
+                className={cn(
+                  "relative z-10 flex size-9 items-center justify-center rounded-full text-sm transition-colors",
+                  selected
+                    ? "bg-primary font-medium text-primary-foreground"
+                    : cn(
+                        "hover:bg-accent",
+                        !inMonth && "text-muted-foreground/40",
+                        isToday && "ring-1 ring-primary/40"
+                      )
+                )}
+              >
+                {Number(d.slice(8))}
+              </button>
+            </div>
           );
         })}
       </div>

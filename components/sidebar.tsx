@@ -7,6 +7,7 @@ import { SideNav } from "@/components/nav";
 import { AddGameButton } from "@/components/add-game-button";
 import { logout } from "@/app/login/actions";
 import { Button } from "@/components/ui/button";
+import { SidebarGamesSkeleton } from "./skeleton";
 
 async function GameShortcuts() {
   const { data, error } = await supabase
@@ -48,7 +49,7 @@ export function Sidebar() {
 
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
         <p className="px-3 text-xs font-medium text-muted-foreground">เกมของฉัน</p>
-        <Suspense fallback={<p className="px-3 text-sm text-muted-foreground">กำลังโหลด...</p>}>
+        <Suspense fallback={<SidebarGamesSkeleton />}>
           <GameShortcuts />
         </Suspense>
       </div>

@@ -7,7 +7,7 @@ import { addDays, bangkokDate, bangkokMidnight, todayInBangkok } from "@/lib/dat
 import { PALETTE, RESET_COLUMNS, STATUSES } from "@/lib/games";
 import { periodKey, type ResetConfig } from "@/lib/reset";
 import { assertAuth } from "@/lib/auth";
-import { isMissed, type EventRef } from "@/lib/events";
+import { isEventDone, isMissed, type EventRef } from "@/lib/events";
 import { deliver } from "@/lib/notify";
 
 function refresh() {
@@ -430,44 +430,48 @@ export async function listUpcomingEvents(gameId: string) {
   const today = await todayInBangkok();
   const { data, error } = await supabase
     .from("game_events")
-    .select("id, title, starts_at, ends_at")
+    .select("id, title, starts_at, ends_at, tasks(done_at, archived)")
     .eq("game_id", gameId)
     .gt("ends_at", bangkokMidnight(today))
     .order("starts_at")
-    .limit(20);
+    .limit(30);
   if (error) throw new Error(error.message);
   return (data ?? []).map((e) => ({
     id: e.id as string,
     title: e.title as string,
     first: bangkokDate(e.starts_at),
     last: addDays(bangkokDate(e.ends_at), -1), // ends_at เก็บแบบ exclusive
+    done: isEventDone(e.tasks as unknown as { done_at: string | null; archived: boolean }[] | null),
   }));
 }
 
 // เพิ่ม task ใต้อีเวนต์ (กำหนดส่ง = วันสุดท้ายของอีเวนต์)
-export async function addEventTask(formData: FormData) {
-  await assertAuth();
-  const event_id = text(formData, "event_id");
-  const title = text(formData, "title");
-  if (!event_id || !title) return;
+// export async function addEventTask(formData: FormData) {
+//   await assertAuth();
+//   const event_id = text(formData, "event_id");
+//   const title = text(formData, "title");
+//   if (!event_id || !title) return;
 
-  const { data: ev, error: evErr } = await supabase
-    .from("game_events")
-    .select("game_id, ends_at")
-    .eq("id", event_id)
-    .single();
-  if (evErr || !ev) throw new Error("ไม่พบอีเวนต์");
+//   const { data: ev, error: evErr } = await supabase
+//     .from("game_events")
+//     .select("game_id, starts_at, ends_at")
+//     .eq("id", event_id)
+//     .single();
+//   if (evErr || !ev) throw new Error("ไม่พบอีเวนต์");
 
-  const { error } = await supabase.from("tasks").insert({
-    game_id: ev.game_id,
-    title,
-    kind: "one_time",
-    event_id,
-    due_on: addDays(bangkokDate(ev.ends_at), -1),
-  });
-  if (error) throw new Error(error.message);
-  refresh();
-}
+//   const first = bangkokDate(ev.starts_at);
+//   const last = addDays(bangkokDate(ev.ends_at), -1);
+//   const { error } = await supabase.from("tasks").insert({
+//     game_id: ev.game_id,
+//     title,
+//     kind: "one_time",
+//     event_id,
+//     starts_on: first === last ? null : first,
+//     due_on: last,
+//   });
+//   if (error) throw new Error(error.message);
+//   refresh();
+// }
 
 // เลื่อน task 1 วัน (ถ้าเลยกำหนดหรือครบกำหนดวันนี้ จะเลื่อนเป็นพรุ่งนี้)
 export async function snoozeTask(id: string) {

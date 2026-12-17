@@ -15,7 +15,7 @@ import {
   spanOf,
 } from "@/lib/dates";
 import { colorFor } from "@/lib/games";
-import { isMissed, type EventRef } from "@/lib/events";
+import { isEventDone, isMissed, type EventRef } from "@/lib/events";
 import { logout } from "@/app/login/actions";
 import { Capped } from "@/components/capped";
 import { GameIcon } from "@/components/game-icon";
@@ -24,11 +24,11 @@ import {
   CheckIcon,
   ChartIcon,
   ClockIcon,
-  RepeatIcon,
   SparklesIcon,
 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { TodaySkeleton } from "@/components/skeleton";
 
 type GameRef = { id: string; name: string; color: string | null; icon_url: string | null };
 type MaybeGame = GameRef | GameRef[] | null;
@@ -45,7 +45,7 @@ type OpenRow = {
   games: MaybeGame;
   game_events: EventRef | EventRef[] | null;
 };
-type EventRow = { id: string; title: string; starts_at: string; ends_at: string; games: MaybeGame };
+type EventRow = { id: string; title: string; starts_at: string; ends_at: string; games: MaybeGame; tasks: { done_at: string | null; archived: boolean }[] | null };
 type Day = { one: number; daily: number; weekly: number };
 type Chip = { id: string; name: string; color: string; icon_url: string | null };
 type GameStat = { game: Chip; one: number; daily: number; weekly: number; open: number };
@@ -76,7 +76,7 @@ function Stat({
   danger?: boolean;
 }) {
   return (
-    <div className="rounded-2xl bg-muted/30 p-4">
+    <div className="rounded-2xl bg-muted/50 p-4">
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 text-2xl font-semibold tracking-tight">{value}</p>
       {hint && (
@@ -150,7 +150,7 @@ async function DashboardContent({
       .order("created_at"),
     supabase
       .from("game_events")
-      .select("id, title, starts_at, ends_at, games(id, name, color, icon_url)")
+      .select("id, title, starts_at, ends_at, tasks(done_at, archived), games(id, name, color, icon_url)")
       .gt("ends_at", todayIso)
       .lt("starts_at", eventsEndIso)
       .order("starts_at"),
@@ -162,7 +162,7 @@ async function DashboardContent({
   const done = (doneRes.data ?? []) as unknown as DoneRow[];
   const comps = (compRes.data ?? []) as unknown as CompRow[];
   const games = (gamesRes.data ?? []) as GameRef[];
-  const events = (eventsRes.data ?? []) as unknown as EventRow[];
+  const events = ((eventsRes.data ?? []) as unknown as EventRow[]).filter((e) => !isEventDone(e.tasks));
   // งาน "พลาด" ของอีเวนต์ที่จบแล้วไม่นับเป็นค้าง
   const open = ((openRes.data ?? []) as unknown as OpenRow[]).filter(
     (t) => !isMissed({ done_at: null, game_events: t.game_events }, today)
@@ -300,7 +300,7 @@ async function DashboardContent({
     <div className="space-y-8">
       <header className="space-y-4">
         <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-          <ChartIcon className="size-5 text-muted-foreground" />
+          <ChartIcon className="size-5 text-primary" />
           สถิติ
         </h1>
         <div className="flex gap-1.5">
@@ -311,7 +311,7 @@ async function DashboardContent({
               className={cn(
                 "rounded-full px-3.5 py-1.5 text-xs transition-colors",
                 r.v === days
-                  ? "bg-foreground text-background"
+                  ? "bg-primary text-primary-foreground"
                   : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
               )}
             >
@@ -351,15 +351,15 @@ async function DashboardContent({
           right={
             <span className="flex items-center gap-3 text-[11px] text-muted-foreground">
               <span className="flex items-center gap-1">
-                <span className="size-2 rounded-sm bg-foreground" />
+                <span className="size-2 rounded-sm bg-primary" />
                 ครั้งเดียว
               </span>
               <span className="flex items-center gap-1">
-                <span className="size-2 rounded-sm bg-foreground/55" />
+                <span className="size-2 rounded-sm bg-primary/55" />
                 รายวัน
               </span>
               <span className="flex items-center gap-1">
-                <span className="size-2 rounded-sm bg-foreground/25" />
+                <span className="size-2 rounded-sm bg-primary/25" />
                 สัปดาห์
               </span>
             </span>
@@ -371,11 +371,11 @@ async function DashboardContent({
           {buckets.map((b, i) => (
             <div key={b.key} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1">
               <div
-                className={cn("flex w-full flex-col-reverse overflow-hidden rounded-t", b.now && "ring-1 ring-foreground/30")}
+                className={cn("flex w-full flex-col-reverse overflow-hidden rounded-t", b.now && "ring-1 ring-primary/30")}
               >
-                <div className="bg-foreground" style={{ height: seg(b.day.one) }} />
-                <div className="bg-foreground/55" style={{ height: seg(b.day.daily) }} />
-                <div className="bg-foreground/25" style={{ height: seg(b.day.weekly) }} />
+                <div className="bg-primary" style={{ height: seg(b.day.one) }} />
+                <div className="bg-primary/55" style={{ height: seg(b.day.daily) }} />
+                <div className="bg-primary/25" style={{ height: seg(b.day.weekly) }} />
               </div>
               <span className="h-3 text-[10px] leading-3 text-muted-foreground">
                 {i % labelEvery === 0 || i === buckets.length - 1 ? b.label : ""}
@@ -523,7 +523,7 @@ export default function DashboardPage({
 }) {
   return (
     <div className="mx-auto max-w-2xl">
-      <Suspense fallback={<p className="text-muted-foreground">กำลังโหลด...</p>}>
+      <Suspense fallback={<TodaySkeleton />}>
         <DashboardContent searchParams={searchParams} />
       </Suspense>
     </div>

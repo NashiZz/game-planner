@@ -15,7 +15,7 @@ import {
 } from "@/components/icons";
 import { GameIcon } from "@/components/game-icon";
 import { Button } from "@/components/ui/button";
-import { hm, scheduleLabel, spanOf, type Schedule } from "@/lib/date-utils";
+import { bangkokDate, dayLabel, hm, scheduleLabel, spanOf, type Schedule } from "@/lib/date-utils";
 import { cn } from "@/lib/utils";
 
 export type TaskData = Schedule & {
@@ -98,10 +98,12 @@ export function TaskRow({
   task,
   today,
   game,
+  day,
 }: {
   task: TaskData;
   today: string;
   game?: GameChip;
+  day?: string; // ส่งมาเมื่อแสดงในปฏิทิน (วันที่ที่กำลังดู)
 }) {
   const [, startTransition] = useTransition();
   const [done, setDone] = useOptimistic(!!task.done_at);
@@ -112,7 +114,11 @@ export function TaskRow({
 
   const span = spanOf(task);
   const overdue = !done && !!span && span.end < today;
-  const when = scheduleLabel(task, today);
+    // งานที่เสร็จแล้วบอกว่าเสร็จเมื่อไหร่ (ในปฏิทินยังแสดงเวลาตามที่ตั้งไว้)
+  const when =
+    done && task.done_at && !day
+      ? `เสร็จ ${dayLabel(bangkokDate(task.done_at), today)} ${new Date(task.done_at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" })}`
+      : scheduleLabel(task, today, { day });
   const eventTitle = (Array.isArray(task.game_events) ? task.game_events[0] : task.game_events)?.title;
 
   function snooze() {
@@ -148,8 +154,8 @@ export function TaskRow({
         className={cn(
           "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors",
           done
-            ? "border-transparent bg-foreground text-background"
-            : "border-muted-foreground/40 hover:border-foreground"
+            ? "border-transparent bg-primary text-primary-foreground"
+            : "border-muted-foreground/40 hover:border-primary"
         )}
       >
         {done && <CheckIcon className="size-3" />}

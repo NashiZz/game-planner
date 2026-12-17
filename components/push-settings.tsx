@@ -142,7 +142,7 @@ export function PushSettings({ discordConfigured }: { discordConfigured: boolean
         : "ยังไม่ได้เปิดบนเครื่องนี้";
 
   return (
-    <section className="space-y-4 rounded-2xl bg-muted/30 p-4">
+    <section className="space-y-4 rounded-2xl bg-muted/50 p-4">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">แจ้งเตือนบนมือถือ / เบราว์เซอร์</p>

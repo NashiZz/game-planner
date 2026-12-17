@@ -10,6 +10,7 @@ import { GameIcon } from "@/components/game-icon";
 import { BellIcon, ClockIcon, RepeatIcon, SparklesIcon, SunIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { TodaySkeleton } from "@/components/skeleton";
 
 type GameRef = { id: string; name: string; color: string | null; icon_url: string | null };
 type Row = {
@@ -98,7 +99,7 @@ async function History({
               className={cn(
                 "rounded-full px-3.5 py-1.5 text-xs transition-colors",
                 k.v === kind
-                  ? "bg-foreground text-background"
+                  ? "bg-primary text-primary-foreground"
                   : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
               )}
             >
@@ -188,10 +189,10 @@ export default function NotificationsPage({
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-        <BellIcon className="size-5 text-muted-foreground" />
+        <BellIcon className="size-5 text-primary" />
         แจ้งเตือน
       </h1>
-      <Suspense fallback={<p className="text-muted-foreground">กำลังโหลด...</p>}>
+      <Suspense fallback={<TodaySkeleton />}>
         <History searchParams={searchParams} />
       </Suspense>
     </div>

@@ -6,6 +6,7 @@ import { colorFor, STATUSES } from "@/lib/games";
 import { AddGameButton } from "@/components/add-game-button";
 import { GameIcon } from "@/components/game-icon";
 import { GamepadIcon, SparklesIcon } from "@/components/icons";
+import { TodaySkeleton } from "@/components/skeleton";
 
 type Game = { id: string; name: string; color: string | null; status: string; icon_url: string | null };
 type Ev = { game_id: string; title: string; starts_at: string };
@@ -105,12 +106,12 @@ export default function GamesPage() {
     <div className="mx-auto max-w-2xl space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-          <GamepadIcon className="size-5 text-muted-foreground" />
+          <GamepadIcon className="size-5 text-primary" />
           เกม
         </h1>
         <AddGameButton />
       </div>
-      <Suspense fallback={<p className="text-muted-foreground">กำลังโหลด...</p>}>
+      <Suspense fallback={<TodaySkeleton />}>
         <GameList />
       </Suspense>
     </div>

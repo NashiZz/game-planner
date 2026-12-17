@@ -20,3 +20,11 @@ export function isMissed(
   const e = eventOf(t);
   return !t.done_at && !!e?.ends_at && isEnded(e.ends_at, today);
 }
+
+export type LinkedTask = { done_at: string | null; archived?: boolean | null };
+
+// อีเวนต์ "สำเร็จ" = มี task ผูกอยู่ (ที่ยังไม่ถูกเก็บเข้าคลัง) และติ๊กเสร็จครบทุกอัน
+export function isEventDone(tasks: LinkedTask[] | null | undefined): boolean {
+  const live = (tasks ?? []).filter((t) => !t.archived);
+  return live.length > 0 && live.every((t) => !!t.done_at);
+}

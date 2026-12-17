@@ -17,7 +17,7 @@ import {
 } from "@/lib/dates";
 import { colorFor, RESET_COLUMNS, TASK_COLUMNS } from "@/lib/games";
 import { nextReset, periodKey, type ResetConfig } from "@/lib/reset";
-import { isMissed } from "@/lib/events";
+import { isEventDone, isMissed } from "@/lib/events";
 import { archiveMissedEventTasks } from "@/lib/event-tasks";
 import { completeAllDaily, moveOverdueToToday } from "@/app/actions";
 import { QuickAddTask } from "@/components/quick-add-task";
@@ -36,8 +36,9 @@ import {
   SparklesIcon,
   SunIcon,
 } from "@/components/icons";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { TodaySkeleton } from "@/components/skeleton";
+import { SubmitButton } from "@/components/submit-button";
 
 type GameRef = { id: string; name: string; color: string | null; icon_url: string | null };
 type MaybeGame = GameRef | GameRef[] | null;
@@ -48,6 +49,7 @@ type EventRow = {
   starts_at: string;
   ends_at: string;
   games: MaybeGame;
+  tasks: { done_at: string | null; archived: boolean }[] | null;
 };
 type RecurGame = GameRef & ResetConfig & { status: string };
 type RecurRow = {
@@ -159,7 +161,7 @@ function GroupCard({ g }: { g: Group }) {
   );
 
   return (
-    <div className="rounded-2xl bg-muted/30 p-1.5">
+    <div className="rounded-2xl bg-muted/50 p-1.5">
       <div className="flex items-center gap-2.5 px-2 py-1.5">
         <GameIcon
           name={g.game.name}
@@ -236,7 +238,7 @@ async function TodayContent() {
     // อีเวนต์ที่ยังไม่จบ (ทั้งที่กำลังเปิดอยู่และที่เริ่มภายใน 14 วัน)
     supabase
       .from("game_events")
-      .select(`id, title, starts_at, ends_at, ${GAME_JOIN}`)
+      .select(`id, title, starts_at, ends_at, tasks(done_at, archived), ${GAME_JOIN}`)
       .gt("ends_at", startOfToday)
       .lt("starts_at", eventsUntil),
     supabase
@@ -261,6 +263,7 @@ async function TodayContent() {
 
   // ---- อีเวนต์: กำลังเปิดขึ้นก่อน (เรียงตามวันจบ) แล้วตามด้วยที่กำลังจะเริ่ม ----
   const eventItems = ((eventsRes.data ?? []) as unknown as EventRow[])
+    .filter((e) => !isEventDone(e.tasks))
     .map((e) => {
       const first = bangkokDate(e.starts_at);
       const last = addDays(bangkokDate(e.ends_at), -1);
@@ -347,7 +350,7 @@ async function TodayContent() {
         <p className="text-sm text-muted-foreground">{formatLong(today)}</p>
         <div className="flex items-end justify-between gap-4">
           <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-            <SunIcon className="size-5 text-muted-foreground" />
+            <SunIcon className="size-5 text-primary" />
             วันนี้
           </h1>
           {total > 0 && (
@@ -359,7 +362,7 @@ async function TodayContent() {
         {total > 0 && (
           <div className="h-1 overflow-hidden rounded-full bg-muted">
             <div
-              className="h-full rounded-full bg-foreground transition-all"
+              className="h-full rounded-full bg-primary transition-all"
               style={{ width: `${(doneCount / total) * 100}%` }}
             />
           </div>
@@ -376,7 +379,7 @@ async function TodayContent() {
           tone="danger"
           action={
             <form action={moveOverdueToToday}>
-              <Button type="submit" variant="ghost" size="sm">เลื่อนมาวันนี้ทั้งหมด</Button>
+              <SubmitButton variant="ghost" size="sm">เลื่อนมาวันนี้ทั้งหมด</SubmitButton>
             </form>
           }
         >
@@ -409,7 +412,7 @@ async function TodayContent() {
           )}
 
           {doneGroups.length > 0 && (
-            <details className="group rounded-2xl bg-muted/30">
+            <details className="group rounded-2xl bg-muted/50">
               <summary className="flex cursor-pointer list-none items-center gap-2.5 px-4 py-3 text-sm text-muted-foreground [&::-webkit-details-marker]:hidden">
                 <CheckCircleIcon className="size-4 shrink-0 text-emerald-500" />
                 <span>เสร็จครบแล้ว {doneGroups.length} เกม</span>
@@ -506,7 +509,7 @@ async function TodayContent() {
 export default function TodayPage() {
   return (
     <div className="mx-auto max-w-3xl">
-      <Suspense fallback={<p className="text-muted-foreground">กำลังโหลด...</p>}>
+      <Suspense fallback={<TodaySkeleton />}>
         <TodayContent />
       </Suspense>
     </div>

@@ -1,6 +1,7 @@
 "use client";
 
-import Link from "next/link";
+import type { ComponentType } from "react";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import {
   BellIcon,
@@ -11,7 +12,9 @@ import {
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
 
-const ITEMS = [
+type IconType = ComponentType<{ className?: string }>;
+
+const ITEMS: { href: string; label: string; Icon: IconType }[] = [
   { href: "/today", label: "วันนี้", Icon: SunIcon },
   { href: "/calendar", label: "ปฏิทิน", Icon: CalendarIcon },
   { href: "/games", label: "เกม", Icon: GamepadIcon },
@@ -21,6 +24,12 @@ const ITEMS = [
 
 function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(href + "/");
+}
+
+// ต้องอยู่ข้างใน <Link> ถึงรู้สถานะว่ากำลังเปลี่ยนหน้าอยู่ไหม
+function NavIcon({ Icon, className }: { Icon: IconType; className: string }) {
+  const { pending } = useLinkStatus();
+  return <Icon className={cn(className, pending && "animate-pulse")} />;
 }
 
 export function SideNav() {
@@ -38,7 +47,7 @@ export function SideNav() {
               : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
           )}
         >
-          <Icon className="size-4" />
+          <NavIcon Icon={Icon} className="size-4" />
           {label}
         </Link>
       ))}
@@ -60,7 +69,7 @@ export function BottomNav() {
                 isActive(pathname, href) ? "font-medium text-foreground" : "text-muted-foreground"
               )}
             >
-              <Icon className="size-5" />
+              <NavIcon Icon={Icon} className="size-5" />
               {label}
             </Link>
           </li>
