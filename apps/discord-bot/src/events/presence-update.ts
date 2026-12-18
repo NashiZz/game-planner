@@ -1,6 +1,7 @@
 import { ActivityType, type Activity, type Presence } from "discord.js";
 import { env } from "../config/env.js";
 import { logger } from "../lib/logger.js";
+import { sendActivity } from "../lib/activity-client.js";
 
 type ActiveGame = {
   key: string;
@@ -35,6 +36,13 @@ function logGameEvent(
   guildId: string,
 ): void {
   logger.info(event, {
+    userId,
+    guildId,
+    gameName: game.name,
+    applicationId: game.applicationId,
+  });
+  void sendActivity({
+    eventType: event,
     userId,
     guildId,
     gameName: game.name,
