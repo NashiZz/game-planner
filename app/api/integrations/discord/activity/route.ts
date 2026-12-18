@@ -3,8 +3,6 @@ import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { supabase } from "@/lib/supabase";
 
-export const runtime = "nodejs";
-
 const activitySchema = z.object({
   eventId: z.string().uuid(),
   eventType: z.enum(["GAME_STARTED", "GAME_STOPPED"]),

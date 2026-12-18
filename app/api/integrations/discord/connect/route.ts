@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AUTH_COOKIE, isValidToken } from "@/lib/auth-token";
 
-export const runtime = "nodejs";
-
 export async function GET(request: NextRequest) {
   if (!(await isValidToken(request.cookies.get(AUTH_COOKIE)?.value))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { AUTH_COOKIE, isValidToken } from "@/lib/auth-token";
 
-export const runtime = "nodejs";
-
 export async function GET(request: NextRequest) {
   const appToken = request.cookies.get(AUTH_COOKIE)?.value;
   if (!(await isValidToken(appToken))) {
@@ -21,14 +19,14 @@ export async function GET(request: NextRequest) {
   };
 
   if (params.has("error") || !code || !state || !expectedState || state !== expectedState) {
-    return clearState(NextResponse.redirect(new URL("/settings?discord=oauth_error", request.url)));
+    return clearState(NextResponse.redirect(new URL("/settings/discord?discord=oauth_error", request.url)));
   }
 
   const clientId = process.env.DISCORD_CLIENT_ID;
   const clientSecret = process.env.DISCORD_CLIENT_SECRET;
   const redirectUri = process.env.DISCORD_REDIRECT_URI;
   if (!clientId || !clientSecret || !redirectUri) {
-    return clearState(NextResponse.redirect(new URL("/settings?discord=config_error", request.url)));
+    return clearState(NextResponse.redirect(new URL("/settings/discord?discord=config_error", request.url)));
   }
 
   try {
@@ -67,9 +65,9 @@ export async function GET(request: NextRequest) {
     }, { onConflict: "discord_user_id" });
 
     if (error) throw error;
-    return clearState(NextResponse.redirect(new URL("/settings?discord=connected", request.url)));
+    return clearState(NextResponse.redirect(new URL("/settings/discord?discord=connected", request.url)));
   } catch (error) {
     console.error("[DISCORD_OAUTH_CALLBACK_FAILED]", error);
-    return clearState(NextResponse.redirect(new URL("/settings?discord=oauth_error", request.url)));
+    return clearState(NextResponse.redirect(new URL("/settings/discord?discord=oauth_error", request.url)));
   }
 }
