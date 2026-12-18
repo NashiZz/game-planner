@@ -12,4 +12,6 @@ export const env = {
   discordBotToken: requiredEnv("DISCORD_BOT_TOKEN"),
   discordGuildId: process.env.DISCORD_GUILD_ID?.trim() || undefined,
   nodeEnv: process.env.NODE_ENV ?? "development",
+  gamePlannerApiUrl: process.env.GAME_PLANNER_API_URL?.trim() || undefined,
+  gamePlannerBotSecret: process.env.GAME_PLANNER_BOT_SECRET?.trim() || undefined,
 };
