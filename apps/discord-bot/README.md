@@ -32,6 +32,8 @@ Set the values in `.env`:
 ```env
 DISCORD_BOT_TOKEN=your_bot_token
 DISCORD_GUILD_ID=your_discord_server_id
+GAME_PLANNER_API_URL=http://localhost:3000
+GAME_PLANNER_BOT_SECRET=shared_secret_from_root_env
 ```
 
 `DISCORD_GUILD_ID` is optional. When provided, events from other guilds are ignored.
@@ -62,7 +64,8 @@ When the bot connects, it logs `DISCORD_BOT_READY`. When Discord reports a Playi
 - Discord may omit Application ID, so the activity name is used as a fallback key.
 - The bot may not receive a complete initial presence snapshot for every existing guild member when it starts. It primarily reacts to Presence updates received after connecting.
 - Activity visibility depends on Discord privacy settings, shared server membership, and whether the game publishes Discord Rich Presence. Not every game exposes activity.
-- This phase does not write to Supabase or call the Next.js API. Account linking and persistent activity history are later phases.
+- When `GAME_PLANNER_API_URL` and `GAME_PLANNER_BOT_SECRET` are configured, forwards events to the Next.js activity endpoint. Discord accounts must be linked through the app before sessions are stored.
+- Failed HTTP delivery is logged but is not automatically retried yet; a durable queue/reconciliation worker is a follow-up hardening task.
 
 ## Deployment
 
