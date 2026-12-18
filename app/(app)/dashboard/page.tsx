@@ -27,6 +27,7 @@ import {
 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { connection } from "next/server";
 import { TodaySkeleton } from "@/components/skeleton";
 
 type GameRef = {
@@ -203,6 +204,10 @@ async function DashboardContent({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
+
+  // Tell Next.js to render the following code at request time.
+  await connection();
+
   const now = new Date();
   const nowMs = now.getTime();
   const sevenDaysAgoMs = nowMs - 7 * 24 * 60 * 60 * 1000;

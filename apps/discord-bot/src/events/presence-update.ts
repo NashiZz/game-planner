@@ -1,4 +1,4 @@
-import { ActivityType, type Activity, type Presence } from "discord.js";
+import { ActivityType, type Presence } from "discord.js";
 import { env } from "../config/env.js";
 import { logger } from "../lib/logger.js";
 import { sendActivity } from "../lib/activity-client.js";
