@@ -99,11 +99,13 @@ export function TaskRow({
   today,
   game,
   day,
+  hideEvent,
 }: {
   task: TaskData;
   today: string;
   game?: GameChip;
   day?: string; // ส่งมาเมื่อแสดงในปฏิทิน (วันที่ที่กำลังดู)
+  hideEvent?: boolean; // ซ่อนป้ายอีเวนต์ (ใช้เมื่อแสดงใต้ชื่ออีเวนต์อยู่แล้ว)
 }) {
   const [, startTransition] = useTransition();
   const [done, setDone] = useOptimistic(!!task.done_at);
@@ -120,6 +122,7 @@ export function TaskRow({
       ? `เสร็จ ${dayLabel(bangkokDate(task.done_at), today)} ${new Date(task.done_at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" })}`
       : scheduleLabel(task, today, { day });
   const eventTitle = (Array.isArray(task.game_events) ? task.game_events[0] : task.game_events)?.title;
+  const showEvent = !!eventTitle && !hideEvent;
 
   function snooze() {
     startTransition(async () => {
@@ -167,7 +170,7 @@ export function TaskRow({
           {task.title}
         </p>
 
-        {(game || when || task.notes || eventTitle) && (
+        {(game || when || task.notes || showEvent) && (
           <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
             {game && (
               <Link href={`/games/${game.id}`} className="flex items-center gap-1.5 hover:text-foreground">

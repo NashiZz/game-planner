@@ -12,10 +12,9 @@ import {
   dayLabel,
   formatShort,
   relativeLabel,
-  spanOf,
 } from "@/lib/dates";
 import { colorFor } from "@/lib/games";
-import { isEventDone, isMissed, type EventRef } from "@/lib/events";
+import { isMissed, type EventRef } from "@/lib/events";
 import { logout } from "@/app/login/actions";
 import { Capped } from "@/components/capped";
 import { GameIcon } from "@/components/game-icon";
@@ -45,7 +44,7 @@ type OpenRow = {
   games: MaybeGame;
   game_events: EventRef | EventRef[] | null;
 };
-type EventRow = { id: string; title: string; starts_at: string; ends_at: string; games: MaybeGame; tasks: { done_at: string | null; archived: boolean }[] | null };
+type EventRow = { id: string; title: string; starts_at: string; ends_at: string; games: MaybeGame };
 type Day = { one: number; daily: number; weekly: number };
 type Chip = { id: string; name: string; color: string; icon_url: string | null };
 type GameStat = { game: Chip; one: number; daily: number; weekly: number; open: number };
@@ -150,7 +149,7 @@ async function DashboardContent({
       .order("created_at"),
     supabase
       .from("game_events")
-      .select("id, title, starts_at, ends_at, tasks(done_at, archived), games(id, name, color, icon_url)")
+      .select("id, title, starts_at, ends_at, games(id, name, color, icon_url)")
       .gt("ends_at", todayIso)
       .lt("starts_at", eventsEndIso)
       .order("starts_at"),
@@ -162,7 +161,7 @@ async function DashboardContent({
   const done = (doneRes.data ?? []) as unknown as DoneRow[];
   const comps = (compRes.data ?? []) as unknown as CompRow[];
   const games = (gamesRes.data ?? []) as GameRef[];
-  const events = ((eventsRes.data ?? []) as unknown as EventRow[]).filter((e) => !isEventDone(e.tasks));
+  const events = (eventsRes.data ?? []) as unknown as EventRow[];
   // งาน "พลาด" ของอีเวนต์ที่จบแล้วไม่นับเป็นค้าง
   const open = ((openRes.data ?? []) as unknown as OpenRow[]).filter(
     (t) => !isMissed({ done_at: null, game_events: t.game_events }, today)
@@ -239,10 +238,9 @@ async function DashboardContent({
     } else run = 0;
   }
 
-  const overdue = open.filter((t) => {
-    const s = spanOf(t);
-    return !!s && s.end < today;
-  }).length;
+  // นับว่าเลยกำหนดเฉพาะ Task ที่มี due_on และวันครบกำหนดผ่านไปแล้ว
+  // starts_on เพียงอย่างเดียวไม่ถือเป็นวันครบกำหนด
+  const overdue = open.filter((t) => !!t.due_on && t.due_on < today).length;
 
   // ---- กราฟ: ≤28 วันเป็นรายวัน, 84 วันเป็นรายสัปดาห์ ----
   type Bucket = { key: string; label: string; day: Day; now: boolean };
@@ -282,8 +280,16 @@ async function DashboardContent({
     .sort((a, b) => b.total - a.total || b.open - a.open || a.game.name.localeCompare(b.game.name));
   const maxTotal = Math.max(1, ...rows.map((r) => r.total));
 
-  // ---- ค้างนานสุด: นับจากวันที่สร้าง ----
-  const oldest = [...open].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  // ---- ค้างนานสุด: นับตั้งแต่วันที่ Task พร้อมให้เริ่มทำจริง ----
+  // ใช้วันที่ที่ช้ากว่าระหว่าง created_at กับ starts_on เพื่อไม่ให้งานที่ตั้งเวลาไว้ล่วงหน้าถูกนับว่าค้าง
+  const pending = open
+    .map((t) => {
+      const createdDate = bangkokDate(t.created_at);
+      const activeFrom = t.starts_on && t.starts_on > createdDate ? t.starts_on : createdDate;
+      return { t, createdDate, activeFrom, pendingDays: daysBetween(activeFrom, today) };
+    })
+    .filter((x) => x.activeFrom <= today)
+    .sort((a, b) => b.pendingDays - a.pendingDays || a.activeFrom.localeCompare(b.activeFrom));
 
   // ---- อีเวนต์: กำลังเปิดขึ้นก่อน ----
   const eventItems = events
@@ -429,18 +435,20 @@ async function DashboardContent({
       </section>
 
       <section className="space-y-2">
-        <Heading icon={<AlertIcon className="size-4" />}>ค้างนานสุด (นับจากวันที่สร้าง)</Heading>
-        {oldest.length ? (
+        <Heading
+          icon={<AlertIcon className="size-4" />}
+          right={<span className="text-[11px] text-muted-foreground">นับจากวันที่เริ่มทำได้</span>}
+        >
+          Task ที่ยังไม่เสร็จ
+        </Heading>
+        {pending.length ? (
           <ul>
             <Capped
               limit={5}
               noun="รายการ"
-              items={oldest.map((t) => {
+              items={pending.map(({ t, createdDate, activeFrom, pendingDays }) => {
                 const g = maybeChip(t.games);
-                const created = bangkokDate(t.created_at);
-                const age = daysBetween(created, today);
-                const span = spanOf(t);
-                const late = !!span && span.end < today;
+                const lateDays = t.due_on && t.due_on < today ? daysBetween(t.due_on, today) : 0;
                 return (
                   <li key={t.id}>
                     <Link
@@ -452,16 +460,22 @@ async function DashboardContent({
                       )}
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm">{t.title}</p>
-                        <p className="text-xs text-muted-foreground">สร้างเมื่อ {formatShort(created)}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {activeFrom === createdDate
+                            ? `สร้างเมื่อ ${formatShort(createdDate)}`
+                            : `เริ่มทำได้ ${formatShort(activeFrom)} · สร้าง ${formatShort(createdDate)}`}
+                        </p>
                       </div>
                       <div className="shrink-0 space-y-0.5 text-right text-xs">
-                        <p className="flex items-center justify-end gap-1 text-muted-foreground">
+                        <p className="flex items-center justify-end gap-1 font-medium text-muted-foreground">
                           <ClockIcon className="size-3" />
-                          {age === 0 ? "สร้างวันนี้" : `สร้างมา ${age} วัน`}
+                          {pendingDays === 0 ? "พร้อมทำวันนี้" : `รอทำมา ${pendingDays} วัน`}
                         </p>
-                        {span && (
-                          <p className={late ? "text-destructive" : "text-muted-foreground"}>
-                            {late ? "เลยกำหนด" : `กำหนด ${dayLabel(span.end, today)}`}
+                        {t.due_on && (
+                          <p className={lateDays > 0 ? "text-destructive" : "text-muted-foreground"}>
+                            {lateDays > 0
+                              ? `เลยกำหนด ${lateDays} วัน`
+                              : `กำหนด ${dayLabel(t.due_on, today)}`}
                           </p>
                         )}
                       </div>
@@ -472,7 +486,7 @@ async function DashboardContent({
             />
           </ul>
         ) : (
-          <p className="text-sm text-muted-foreground">ไม่มีงานค้าง</p>
+          <p className="text-sm text-muted-foreground">ไม่มีงานที่พร้อมทำและยังค้างอยู่</p>
         )}
       </section>
 

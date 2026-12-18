@@ -17,9 +17,11 @@ import { Capped } from "@/components/capped";
 import { QuickAddTask } from "@/components/quick-add-task";
 import { TaskRow, type TaskData } from "@/components/task-row";
 import { RecurringRow } from "@/components/recurring-row";
+import { TaskTabs, type TabDef } from "@/components/task-tabs";
 import { Countdown } from "@/components/countdown";
 import { GameStatusSelect, GameMenu } from "@/components/game-controls";
 import { GameIconEditor } from "@/components/game-icon-editor";
+import { GameSkeleton } from "@/components/skeleton";
 import { SubmitButton } from "@/components/submit-button";
 import {
   AlertIcon,
@@ -50,7 +52,6 @@ import {
   compareTasks,
   hm,
 } from "@/lib/dates";
-import { GameSkeleton } from "@/components/skeleton";
 
 type EventRow = { id: string; title: string; starts_at: string; ends_at: string };
 type GameTask = TaskData & { archived: boolean };
@@ -87,6 +88,17 @@ function eventMeta(first: string, last: string, today: string) {
   if (last === today) return `${range} · วันสุดท้าย`;
   const total = daysBetween(first, last) + 1;
   return `${range} · วันที่ ${daysBetween(first, today) + 1}/${total}`;
+}
+
+// ป้ายสั้นๆ ข้างชื่ออีเวนต์ในแผง Task
+function eventTag(e: Ev, today: string) {
+  if (e.state === "done") return "สำเร็จแล้ว";
+  if (e.first > today) {
+    const r = rel(e.first, today);
+    return r ? `เริ่ม${r}` : `เริ่ม ${formatShort(e.first)}`;
+  }
+  const left = daysBetween(today, e.last);
+  return left === 0 ? "จบวันนี้" : `จบอีก ${left} วัน`;
 }
 
 function Panel({
@@ -154,6 +166,31 @@ function Chip({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   );
 }
 
+function SecLabel({
+  icon,
+  count,
+  right,
+  children,
+}: {
+  icon: ReactNode;
+  count?: number;
+  right?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3 px-2.5 pb-1 pt-2.5">
+      <p className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+        <span className="[&>svg]:size-3">{icon}</span>
+        {children}
+        {count !== undefined && (
+          <span className="rounded-full bg-background px-1.5 font-normal">{count}</span>
+        )}
+      </p>
+      {right}
+    </div>
+  );
+}
+
 function SubHead({ count, children }: { count: number; children: ReactNode }) {
   return (
     <p className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium text-muted-foreground">
@@ -166,67 +203,44 @@ function SubHead({ count, children }: { count: number; children: ReactNode }) {
 const subSummary =
   "flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground [&::-webkit-details-marker]:hidden";
 
-// แถวอีเวนต์ (กำลังเปิด / กำลังจะมา / สำเร็จแล้ว) กดเพื่อดู task ที่ผูกไว้
+// แถวอีเวนต์ในแผงอีเวนต์: ตารางเวลาอย่างเดียว (task อยู่ในแผง Task)
 function EventItem({ e, today }: { e: Ev; today: string }) {
   const total = daysBetween(e.first, e.last) + 1;
   const elapsed = Math.min(Math.max(daysBetween(e.first, today) + 1, 0), total);
   const doneCount = e.live.filter((t) => t.done_at).length;
-  const hasTasks = e.live.length > 0;
-  const tasks = [...e.live].sort(
-    (a, b) => Number(!!a.done_at) - Number(!!b.done_at) || compareTasks(a, b)
-  );
-
-  const head = (
-    <div className="flex items-start gap-2.5 py-2.5 pl-3 pr-10">
-      {e.state === "done" ? (
-        <CheckCircleIcon className="mt-0.5 size-4 shrink-0 text-emerald-500" />
-      ) : e.state === "active" ? (
-        <SparklesIcon className="mt-0.5 size-4 shrink-0 text-primary" />
-      ) : (
-        <CalendarIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-      )}
-      <div className="min-w-0 flex-1">
-        <p className={cn("truncate text-sm font-medium", e.state === "done" && "text-muted-foreground")}>
-          {e.title}
-        </p>
-        <p className="mt-0.5 truncate text-xs text-muted-foreground">
-          {eventMeta(e.first, e.last, today)}
-        </p>
-        {e.state === "active" && total > 1 && (
-          <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full bg-primary/50"
-              style={{ width: `${(elapsed / total) * 100}%` }}
-            />
-          </div>
-        )}
-      </div>
-      {hasTasks && (
-        <>
-          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-            {doneCount}/{e.live.length}
-          </span>
-          <ChevronDownIcon className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-open/ev:rotate-180" />
-        </>
-      )}
-    </div>
-  );
 
   return (
-    <li className="group relative rounded-xl bg-background">
-      {hasTasks ? (
-        <details className="group/ev">
-          <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">{head}</summary>
-          <ul className="px-1 pb-1.5">
-            {tasks.map((t) => (
-              <TaskRow key={t.id} task={t} today={today} />
-            ))}
-          </ul>
-        </details>
-      ) : (
-        head
+    <li className="group relative rounded-xl bg-background px-3 py-2.5">
+      <div className="flex items-start gap-2.5 pr-8">
+        {e.state === "done" ? (
+          <CheckCircleIcon className="mt-0.5 size-4 shrink-0 text-emerald-500" />
+        ) : e.state === "active" ? (
+          <SparklesIcon className="mt-0.5 size-4 shrink-0 text-primary" />
+        ) : (
+          <CalendarIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        )}
+        <div className="min-w-0 flex-1">
+          <p className={cn("truncate text-sm font-medium", e.state === "done" && "text-muted-foreground")}>
+            {e.title}
+          </p>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+            {eventMeta(e.first, e.last, today)}
+          </p>
+        </div>
+        {e.live.length > 0 && (
+          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+            {doneCount}/{e.live.length} task
+          </span>
+        )}
+      </div>
+
+      {e.state === "active" && total > 1 && (
+        <div className="ml-[26px] mt-2 h-1 overflow-hidden rounded-full bg-muted">
+          <div className="h-full rounded-full bg-primary/50" style={{ width: `${(elapsed / total) * 100}%` }} />
+        </div>
       )}
-      <form action={deleteEvent} className="absolute right-2 top-2">
+
+      <form action={deleteEvent} className="absolute right-2 top-2.5">
         <input type="hidden" name="event_id" value={e.id} />
         <button
           type="submit"
@@ -322,6 +336,8 @@ async function GameContent({ params }: { params: Promise<{ id: string }> }) {
       (a, b) =>
         Number(a.done) - Number(b.done) || Number(a.kind === "weekly") - Number(b.kind === "weekly")
     );
+  const recurOpen = recurItems.filter((i) => !i.done);
+  const recurDone = recurItems.filter((i) => i.done);
   const dailies = recurItems.filter((i) => i.kind === "daily");
   const weeklies = recurItems.filter((i) => i.kind === "weekly");
   const dailyDone = dailies.filter((i) => i.done).length;
@@ -329,18 +345,182 @@ async function GameContent({ params }: { params: Promise<{ id: string }> }) {
   const dailyResetAt = nextReset("daily", cfg, now).toISOString();
   const weeklyResetAt = nextReset("weekly", cfg, now).toISOString();
 
-  // ---- task ครั้งเดียว: ที่ผูกอีเวนต์จะอยู่ใต้อีเวนต์นั้น ----
+  // ---- task ครั้งเดียว และ task ของอีเวนต์ ----
   const oneTime = visible.filter((t) => t.kind !== "daily" && t.kind !== "weekly");
   const underEvent = (t: TaskData) => !!t.event_id && eventById.has(t.event_id);
-  const inPastEvent = (t: TaskData) => {
-    const e = t.event_id ? eventById.get(t.event_id) : undefined;
-    return !!e && e.last < today;
-  };
   const open = oneTime.filter((t) => !t.done_at && !underEvent(t)).sort(compareTasks);
   const done = oneTime
     .filter((t) => t.done_at && !underEvent(t))
     .sort((a, b) => (b.done_at ?? "").localeCompare(a.done_at ?? ""));
-  const openTotal = oneTime.filter((t) => !t.done_at && !inPastEvent(t)).length;
+
+  // task ของอีเวนต์ที่ยังไม่จบ จัดกลุ่มตามอีเวนต์ (ของอีเวนต์ที่จบแล้วอยู่ในประวัติ)
+  const eventGroups = evs
+    .filter((e) => e.state !== "ended" && e.live.length > 0)
+    .sort(
+      (a, b) =>
+        Number(a.state === "done") - Number(b.state === "done") ||
+        Number(a.first > today) - Number(b.first > today) ||
+        a.last.localeCompare(b.last)
+    )
+    .map((e) => ({
+      e,
+      open: e.live.filter((t) => !t.done_at).sort(compareTasks),
+      done: e.live.filter((t) => t.done_at),
+    }));
+  const eventOpenCount = eventGroups.reduce((n, g) => n + g.open.length, 0);
+  const eventDoneTasks = eventGroups.flatMap((g) => g.done);
+
+  const openAll = recurOpen.length + open.length + eventOpenCount;
+
+  /* ---------- ส่วนประกอบของแผง Task ---------- */
+
+  const recurHeader = (
+    <SecLabel
+      icon={<RepeatIcon />}
+      right={
+        <span className="flex items-center gap-2">
+          <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+            <ClockIcon className="size-3" />
+            <Countdown to={dailyResetAt} prefix="รีเซ็ตอีก" />
+          </span>
+          {dailies.length - dailyDone > 0 && (
+            <form action={completeAllDaily}>
+              <input type="hidden" name="game_id" value={game.id} />
+              <button
+                type="submit"
+                title="ติ๊ก daily ทั้งหมด"
+                className="flex items-center gap-1 rounded-full bg-background px-2 py-0.5 text-[11px] transition-colors hover:bg-accent"
+              >
+                <CheckIcon className="size-3" />
+                ติ๊กหมด
+              </button>
+            </form>
+          )}
+        </span>
+      }
+    >
+      ประจำ
+    </SecLabel>
+  );
+
+  const recurList = (items: typeof recurItems) => (
+    <ul>
+      {items.map(({ t, kind, done: isDone }) => (
+        <RecurringRow
+          key={t.id}
+          task={{ id: t.id, title: t.title, kind }}
+          done={isDone}
+          resetAt={kind === "weekly" ? weeklyResetAt : undefined}
+        />
+      ))}
+    </ul>
+  );
+
+  const taskList = (items: GameTask[], hideEvent = false) => (
+    <ul>
+      {items.map((t) => (
+        <TaskRow key={t.id} task={t} today={today} hideEvent={hideEvent} />
+      ))}
+    </ul>
+  );
+
+  const eventGroupBlock = (g: (typeof eventGroups)[number], withDone: boolean) => (
+    <div key={g.e.id} className="pb-1">
+      <p className="flex items-center gap-1.5 px-2.5 pb-0.5 pt-2 text-[11px] font-medium text-muted-foreground">
+        <SparklesIcon className="size-3 shrink-0 text-primary" />
+        <span className="truncate">{g.e.title}</span>
+        <span className="ml-auto shrink-0 font-normal">{eventTag(g.e, today)}</span>
+      </p>
+      {taskList(withDone ? [...g.open, ...g.done] : g.open, true)}
+    </div>
+  );
+
+  const doneBlock = (recur: typeof recurItems, tasks: GameTask[]) =>
+    recur.length + tasks.length > 0 && (
+      <details className="group">
+        <summary className={subSummary}>
+          <CheckIcon className="size-3.5" />
+          เสร็จแล้ว ({recur.length + tasks.length})
+          <ChevronDownIcon className="ml-auto size-3.5 transition-transform group-open:rotate-180" />
+        </summary>
+        <ul>
+          {recur.map(({ t, kind, done: isDone }) => (
+            <RecurringRow
+              key={t.id}
+              task={{ id: t.id, title: t.title, kind }}
+              done={isDone}
+              resetAt={kind === "weekly" ? weeklyResetAt : undefined}
+            />
+          ))}
+          {tasks.map((t) => (
+            <TaskRow key={t.id} task={t} today={today} />
+          ))}
+        </ul>
+      </details>
+    );
+
+  const empty = (text: string) => <p className="px-2.5 py-3 text-sm text-muted-foreground">{text}</p>;
+
+  const allContent = (
+    <div>
+      {recurOpen.length > 0 && (
+        <div>
+          {recurHeader}
+          {recurList(recurOpen)}
+        </div>
+      )}
+      {open.length > 0 && (
+        <div>
+          <SecLabel icon={<ListIcon />} count={open.length}>
+            ครั้งเดียว
+          </SecLabel>
+          {taskList(open)}
+        </div>
+      )}
+      {eventOpenCount > 0 && (
+        <div>
+          <SecLabel icon={<SparklesIcon />} count={eventOpenCount}>
+            ตามอีเวนต์
+          </SecLabel>
+          {eventGroups.filter((g) => g.open.length > 0).map((g) => eventGroupBlock(g, false))}
+        </div>
+      )}
+      {openAll === 0 &&
+        empty(
+          recurItems.length + oneTime.length > 0 ? "ทำครบแล้ว ไม่มี task ค้าง" : "ยังไม่มี task กดเพิ่มด้านบนได้เลย"
+        )}
+      {doneBlock(recurDone, [...done, ...eventDoneTasks])}
+    </div>
+  );
+
+  const recurContent = recurItems.length ? (
+    <div>
+      {recurHeader}
+      {recurList(recurItems)}
+    </div>
+  ) : (
+    empty("ยังไม่มี task ประจำ กดเพิ่มด้านบนแล้วเลือก “ทุกวัน” หรือ “ทุกสัปดาห์”")
+  );
+
+  const oneContent = (
+    <div>
+      {open.length > 0 ? taskList(open) : empty("ไม่มี task ครั้งเดียวที่ค้าง")}
+      {doneBlock([], done)}
+    </div>
+  );
+
+  const eventContent = eventGroups.length ? (
+    <div>{eventGroups.map((g) => eventGroupBlock(g, true))}</div>
+  ) : (
+    empty("ยังไม่มี task ที่ผูกกับอีเวนต์ ตอนเพิ่ม task กดปุ่ม “อีเวนต์” เพื่อเลือก")
+  );
+
+  const tabs: TabDef[] = [
+    { key: "all", label: "ทั้งหมด", count: openAll, content: allContent },
+    { key: "recur", label: "ประจำ", count: recurOpen.length, content: recurContent },
+    { key: "one", label: "ครั้งเดียว", count: open.length, content: oneContent },
+    { key: "event", label: "อีเวนต์", count: eventOpenCount, content: eventContent },
+  ];
 
   const color = colorFor(game.id, game.color);
   const soonest = active[0]; // จบเร็วสุด
@@ -372,7 +552,7 @@ async function GameContent({ params }: { params: Promise<{ id: string }> }) {
               สัปดาห์ {weeklyDone}/{weeklies.length}
             </Chip>
           )}
-          <Chip icon={<ListIcon />}>task ค้าง {openTotal}</Chip>
+          <Chip icon={<ListIcon />}>task ค้าง {open.length + eventOpenCount}</Chip>
           {openEvents > 0 && (
             <Chip icon={<SparklesIcon />}>
               {active.length > 0
@@ -389,48 +569,8 @@ async function GameContent({ params }: { params: Promise<{ id: string }> }) {
         tomorrow={addDays(today, 1)}
       />
 
-      <Panel
-        icon={<RepeatIcon />}
-        title="ประจำวัน / สัปดาห์"
-        count={recurring.length}
-        right={
-          <span className="flex items-center gap-2">
-            <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
-              <ClockIcon className="size-3" />
-              <Countdown to={dailyResetAt} prefix="รีเซ็ตอีก" />
-            </span>
-            {dailies.length - dailyDone > 0 && (
-              <form action={completeAllDaily}>
-                <input type="hidden" name="game_id" value={game.id} />
-                <button
-                  type="submit"
-                  title="ติ๊ก daily ทั้งหมด"
-                  className="flex items-center gap-1 rounded-full bg-background px-2 py-0.5 text-[11px] transition-colors hover:bg-accent"
-                >
-                  <CheckIcon className="size-3" />
-                  ติ๊กหมด
-                </button>
-              </form>
-            )}
-          </span>
-        }
-      >
-        {recurItems.length ? (
-          <ul>
-            {recurItems.map(({ t, kind, done: isDone }) => (
-              <RecurringRow
-                key={t.id}
-                task={{ id: t.id, title: t.title, kind }}
-                done={isDone}
-                resetAt={kind === "weekly" ? weeklyResetAt : undefined}
-              />
-            ))}
-          </ul>
-        ) : (
-          <p className="px-2 py-3 text-sm text-muted-foreground">
-            ยังไม่มี task ประจำ กดเพิ่มด้านบนแล้วเลือก “ทุกวัน” หรือ “ทุกสัปดาห์”
-          </p>
-        )}
+      <Panel icon={<ListIcon />} title="Task" count={openAll}>
+        <TaskTabs tabs={tabs} />
 
         <Tool
           icon={<ClockIcon />}
@@ -467,33 +607,6 @@ async function GameContent({ params }: { params: Promise<{ id: string }> }) {
             <SubmitButton>บันทึก</SubmitButton>
           </form>
         </Tool>
-      </Panel>
-
-      <Panel icon={<ListIcon />} title="Task" count={open.length}>
-        {open.length ? (
-          <ul>
-            {open.map((t) => (
-              <TaskRow key={t.id} task={t} today={today} />
-            ))}
-          </ul>
-        ) : (
-          <p className="px-2 py-3 text-sm text-muted-foreground">ไม่มี task ค้าง</p>
-        )}
-
-        {done.length > 0 && (
-          <details className="group">
-            <summary className={subSummary}>
-              <CheckIcon className="size-3.5" />
-              เสร็จแล้ว ({done.length})
-              <ChevronDownIcon className="ml-auto size-3.5 transition-transform group-open:rotate-180" />
-            </summary>
-            <ul>
-              {done.map((t) => (
-                <TaskRow key={t.id} task={t} today={today} />
-              ))}
-            </ul>
-          </details>
-        )}
       </Panel>
 
       <Panel
